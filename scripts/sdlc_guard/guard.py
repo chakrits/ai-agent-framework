@@ -165,10 +165,15 @@ def decide(
                     f"Test oracle integrity rule forbids {role} from editing committed tests: {rel} "
                     "(add new test files instead, or route the change to qa-function-agent)"
                 )
-        # Re-check the real target of symlinks that exist on this host.
-        if _depth == 0 and os.path.lexists(abs_path):
-            real = os.path.realpath(abs_path)
-            if paths.canonical(real, windows_host=windows_host).casefold() != abs_path.casefold():
+        # Re-check where symlinks that exist on this host really lead. realpath resolves the existing part of the
+        # path, so a symlinked parent directory is followed even when the file itself does not exist yet.
+        if _depth == 0:
+            real = paths.canonical(os.path.realpath(abs_path), windows_host=windows_host)
+            real_root = paths.canonical(os.path.realpath(repo_root), windows_host=windows_host).rstrip("/")
+            root = paths.canonical(repo_root, windows_host=windows_host).rstrip("/")
+            if real_root and real.casefold().startswith(real_root.casefold() + "/"):
+                real = root + real[len(real_root) :]  # keep the repository root as the caller spelled it
+            if real.casefold() != abs_path.casefold():
                 check_path(real, write, _depth=1)
 
     is_write_tool = event.tool_name in policy.get("write_tools", [])

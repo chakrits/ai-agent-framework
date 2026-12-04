@@ -219,6 +219,86 @@ class TestRoleRules(unittest.TestCase):
         self.assertTrue(decide_write("tests/test_new_file.py", DEV).allowed)
 
 
+class TestGluedRedirectsAndTraceExport(unittest.TestCase):
+    """S2-08 and S2-01: redirects written without spaces, and the trace export output file, are writes."""
+
+    GLUED = (
+        "echo x>scripts/sdlc_guard/guard.py",
+        "echo x>>scripts/sdlc_guard/guard.py",
+        "echo x>|scripts/sdlc_guard/guard.py",
+        "echo x>&scripts/sdlc_guard/guard.py",
+        'echo x>"scripts/sdlc_guard/guard.py"',
+        "echo x 2>scripts/sdlc_guard/guard.py",
+        "echo x &>scripts/sdlc_guard/guard.py",
+        "cd scripts/sdlc_guard&&echo x>guard.py",
+    )
+
+    def test_glued_redirects_to_protected_paths_are_blocked_for_main_session(self) -> None:
+        for command in self.GLUED:
+            with self.subTest(command=command):
+                self.assertFalse(decide(command).allowed)
+
+    def test_glued_redirects_reading_or_writing_secrets_are_blocked(self) -> None:
+        for role in (None, DEV):
+            for command in ("echo x>.env", "cat<.env", "cat < .env"):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command, role).allowed)
+
+    def test_glued_redirects_to_ordinary_paths_and_descriptors_still_pass(self) -> None:
+        for command in (
+            "echo x>docs/plans/a.md",
+            "echo x>>docs/plans/a.md",
+            "python3 -m unittest 2>&1",
+            "python3 -m unittest>/dev/null",
+            "echo x>&2",
+            'echo "a>b"',
+            "cat <<EOF\nbody\nEOF",
+            "diff <(ls) <(ls)",
+        ):
+            with self.subTest(command=command):
+                result = decide(command)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_trace_export_output_file_is_a_write_target(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --out scripts/sdlc_guard/guard.py",
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --out=.claude/settings.json",
+                "python3 scripts/sdlc_trace.py export --out .githooks/pre-commit --work-item INT-001",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command, role).allowed)
+        self.assertTrue(decide("python3 scripts/sdlc_trace.py export --work-item INT-001 --out docs/plans/trace.md").allowed)
+        self.assertTrue(decide("python3 scripts/sdlc_trace.py summary --work-item INT-001").allowed)
+
+
+class TestSymlinkedParents(unittest.TestCase):
+    """S2-04: a symlinked parent directory must not hide a protected target when the file does not exist yet."""
+
+    @unittest.skipIf(os.name == "nt", "directory symlinks need extra privileges on Windows")
+    def test_new_file_below_a_symlinked_directory_is_judged_by_its_real_location(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts" / "sdlc_guard").mkdir(parents=True)
+            (root / ".sdlc" / "security").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "link").symlink_to(root / "scripts", target_is_directory=True)
+            (root / ".sdlc" / "security" / "up").symlink_to(root / ".sdlc", target_is_directory=True)
+            (root / "docs" / "ok").symlink_to(root / "docs", target_is_directory=True)
+
+            def write(path: Path, role: str | None = None):
+                payload = {"tool_name": "Write", "cwd": str(root), "tool_input": {"file_path": str(path), "content": "x"}}
+                if role:
+                    payload["agent_type"] = role
+                return guard.decide(guard.parse_event(payload), POLICY, {}, str(root), False, lambda _rel: False)
+
+            self.assertFalse(write(root / "link" / "sdlc_guard" / "new.py").allowed)
+            self.assertFalse(write(root / ".sdlc" / "security" / "up" / "new.json").allowed)
+            self.assertFalse(write(root / "link" / "new_helper.py", DEV).allowed)
+            self.assertTrue(write(root / "docs" / "ok" / "new.md").allowed)
+            self.assertTrue(write(root / ".sdlc" / "security" / "note.md").allowed)
+
+
 class TestAllowList(unittest.TestCase):
     """W4: no pattern may run any script under scripts/ or evals/ without asking."""
 

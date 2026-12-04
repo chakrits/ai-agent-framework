@@ -47,7 +47,7 @@ PLAN-011 ปิด SEC-B1 แล้ว แต่ Maintainer รับควา�
 | :--- | :--- | :--- |
 | **W1** | BLK-1 | ให้การวิเคราะห์คำสั่งติดตามไดเรกทอรีภายในคำสั่งเดียว: `cd`, `pushd`, `chdir`, `cd /d` (cmd), `Set-Location` / `sl` / `Push-Location` (PowerShell) และ `git -C` แล้ว resolve path สัมพัทธ์ทุกตัวหลังจากนั้นด้วยไดเรกทอรีใหม่ guard ตรวจ path ทั้งตามไดเรกทอรีใหม่และตามไดเรกทอรีเดิม เพราะการเปลี่ยนไดเรกทอรีอาจไม่เกิดผล ส่วน role ที่ตั้ง `fail_closed_unresolved_cd` (ปัจจุบัน `dev-coding-agent`) จะถูกบล็อกเมื่อเขียน path สัมพัทธ์หลังการเปลี่ยนที่ระบุปลายทางไม่ได้ |
 | **W2** | BLK-1 (role `main`) | ให้ role `main` ถูกห้ามเขียน protected path ด้วย tool (`deny_protected_writes`) เพราะขั้นตอนของ repo กำหนดให้ Human เป็นผู้ apply การแก้ protected อยู่แล้ว ไม่ใส่ข้อห้ามอื่นของ `dev-coding-agent` ให้ `main` ทางผ่านของ Human: ตั้ง `SDLC_ALLOW_PROTECTED_TOOLS=1` ใน environment ที่เปิด session (ตัวแปรนี้แยกจาก `SDLC_ALLOW_PROTECTED` ที่ใช้กับ pre-commit และ agent ตั้งเองในคำสั่งไม่ได้) ข้อยกเว้นของ role `main` จำกัดที่ `.sdlc/security/**` (ตัดสินใน §8 ข้อ 2) |
-| **W3** | MAJ-1 | โหลด package `sdlc_guard` ด้วย loader ของเราที่รับเฉพาะไฟล์ `<name>.py` ใน package และ compile จาก source ทุกครั้ง (ไม่อ่าน bytecode cache, ไม่รับไฟล์ sourceless หรือ extension ที่ชื่อชน) และตั้ง `sys.dont_write_bytecode` ใน entry script ทุกตัว **หลัง** บล็อกแยก path (structure test ของ PLAN-011 ตรวจ 4 statement แรก) |
+| **W3** | MAJ-1 | โหลด package `sdlc_guard` ด้วย loader ของเราที่รับเฉพาะไฟล์ `<name>.py` ใน package และ compile จาก source ทุกครั้ง (ไม่อ่าน bytecode cache, ไม่รับไฟล์ sourceless หรือ extension ที่ชื่อชน สำหรับ module ที่มีไฟล์ `<name>.py` อยู่ module ที่ไม่มี `.py` ยังตกไปที่ตัวหาเริ่มต้นของ Python (S2-06) ซึ่งไม่มีโค้ดใดของ guard import แบบนั้น) และตั้ง `sys.dont_write_bytecode` ใน entry script ทุกตัว **หลัง** บล็อกแยก path (structure test ของ PLAN-011 ตรวจ 4 statement แรก) |
 | **W4** | §8 ข้อ 3 (บางส่วน) | แคบ allow list เป็นรายชื่อ script ที่ใช้จริง (เช่น `python3 scripts/validate-contracts.py *`) ใน `.claude/settings.json` และ `CLAUDE_PERMISSIONS_ALLOW` ให้ตรงกัน ผลคือ agent ต้องขออนุญาตเมื่อรัน script อื่นใน `scripts/` หรือ `evals/` ส่วน `python3 -m unittest*` คงไว้ เพราะการรัน test เป็นงานหลัก จึงยังรันไฟล์ test ใหม่ที่ agent สร้างได้โดยไม่ถาม (ความเสี่ยงคงเหลือใน §6) |
 | **W5** | MAJ-3 | ให้ launcher `.cmd` ตั้ง `NoDefaultCurrentDirectoryInExePath=1` ก่อนเรียก interpreter **โดยไม่รอผลยืนยัน** และเพิ่ม test บน Windows ที่วางไฟล์ชื่อเดียวกับ interpreter ในไดเรกทอรีปัจจุบัน แล้วคาดว่าไฟล์นั้นไม่ถูกหยิบ เพราะ runner Windows มีเฉพาะ CI สาธารณะ จึงแสดงผลแดงบน baseline ก่อนเปิดเผยไม่ได้ (ตัดสินใน §8 ข้อ 5) ถ้า test ใน CI ไม่ผ่าน ให้เปลี่ยนเป็นเรียกผ่าน path เต็ม แล้วประเมินระดับ MAJ-3 ใหม่ |
 | **W6** | SEC-M4 | เพิ่ม `scripts/*.py` ใน `ci_gate_globs` ของ `dev-coding-agent` (ครอบ validator ทุกตัวและไฟล์ใหม่) ไม่เปลี่ยน pre-commit (ตัดสินใน §8 ข้อ 3) |
@@ -67,7 +67,7 @@ PLAN-011 ปิด SEC-B1 แล้ว แต่ Maintainer รับควา�
 
 1. Test ใหม่ทุกข้อ **fail บน `e3e2a92`** และผ่านหลังแก้ ยกเว้น test ของ W5 ที่ตรวจได้เฉพาะบน Windows CI หลัง push (บันทึกว่าไม่ได้แสดง baseline แดง)
 2. **W1:** fixture ของ hook ครอบรูปแบบคำสั่ง BLK-1 ทุกแบบในหลักฐานส่วนตัว (ยกเว้นแบบที่เป็นความเสี่ยงคงเหลือใน §6) ทั้ง POSIX, PowerShell และ cmd และกรณีไดเรกทอรีไม่แน่นอน ต้องได้ exit 2 สำหรับ `dev-coding-agent` ส่วนคำสั่งที่ควรผ่านยังผ่าน ทั้งกรณีทั่วไป (`cd tests && python3 -m unittest`) และรูปแบบที่ main session ใช้จริง เช่น `cd "$W" || exit 1`, `git -C "$M" ...` และ redirect ไปยัง `"$S/..."` สำหรับทั้ง role `main` และ `dev-coding-agent` เมื่อปลายทางไม่ใช่ protected path
-3. **W2:** role `main` เขียน protected path ด้วย Edit/Write และด้วยคำสั่ง shell ได้ exit 2 แต่เขียนไฟล์ทั่วไปได้ตามเดิม
+3. **W2:** role `main` เขียน protected path ด้วย Edit/Write และด้วยคำสั่ง shell ที่ guard อ่านออกได้ exit 2 (ไม่ใช่ทุกรูปแบบของ shell ดู §6 และ §12) แต่เขียนไฟล์ทั่วไปได้ตามเดิม
 4. **W3:** วาง bytecode cache, ไฟล์ sourceless และไฟล์ชื่อ extension ของ module ใน `sdlc_guard` ในสำเนาชั่วคราว แล้วโค้ดที่วางต้องไม่ถูกรัน และ hook ยังให้ผลตัดสินถูกต้อง (ไม่ใช่บล็อกเพราะโหลดไม่ได้)
 5. **W4:** `sync-adapters.py --check` ผ่าน และ allow list ไม่มี pattern ที่รับ script ใด ๆ ใต้ `scripts/` หรือ `evals/` (pattern ของ unittest คงไว้ตาม §6)
 6. **W5:** test บน Windows CI ให้ผลที่ชัดเจนว่าไฟล์ในไดเรกทอรีปัจจุบันถูกหยิบหรือไม่ ก่อนและหลังแก้
@@ -109,7 +109,7 @@ Revert change ของ PLAN-013 เป็นชุดเดียว ถ้า 
 
 ## 9. บันทึกการ Implement (2026-12-04 20:42:00 +07)
 
-- **Test-first:** `tests/test_guard_hardening.py` (24 test) และ test ที่เข้มขึ้นใน `tests/test_import_isolation.py` fail บน `e3e2a92` (47 กรณีย่อย) ยกเว้นกรณีควบคุมที่ควรผ่านตั้งแต่ต้น
+- **Test-first:** `tests/test_guard_hardening.py` (24 test ตอนเริ่ม และเพิ่มเป็น 30 และ 35 ในรอบถัดไป) และ test ที่เข้มขึ้นใน `tests/test_import_isolation.py` fail บน `e3e2a92` (47 กรณีย่อย) ยกเว้นกรณีควบคุมที่ควรผ่านตั้งแต่ต้น
 - **ไฟล์ไม่ protected:** แก้ใน worktree แล้ว (entry script 10 ไฟล์: บล็อก `sys.dont_write_bytecode` และ loader จาก source ของ `sync-adapters.py`)
 - **ไฟล์ protected:** เตรียมเป็น patch เก็บในที่เก็บส่วนตัวนอก Git (SHA-256 `8c1adff371eeb70d6890810bd43d30432066bff2085a917847081404f57e29f8`) พร้อมสคริปต์ที่สร้าง รอ Human apply ไฟล์: `commands.py`, `guard.py`, `paths.py`, `policy.json`, `trace_hooks.py`, `sdlc_hook.py`, `sdlc-hook.cmd`, `.claude/settings.json` (สร้างจาก `sync-adapters.py --sync`)
 - **การเปลี่ยน test oracle เดิม (ผลที่ตามมาของ W2 ควรแจ้งให้ชัด):** fixture `main-edit-constitution-allowed.json` ระบุว่า role `main` แก้ constitution ได้ (`expect_exit: 0`) ขัดกับ W2 จึงเปลี่ยนชื่อเป็น `main-edit-constitution-denied.json` และ `expect_exit: 2` พร้อมเพิ่ม fixture `main-edit-constitution-human-override-allowed.json` (ตั้ง `SDLC_ALLOW_PROTECTED_TOOLS=1` แล้วผ่าน) การเปลี่ยนนี้เข้มขึ้น ไม่ใช่ลดความเข้ม แต่เป็นการแก้ expectation ของ test เดิม ผู้รีวิวต้องยืนยัน
@@ -132,7 +132,7 @@ Revert change ของ PLAN-013 เป็นชุดเดียว ถ้า 
 ## 11. รอบรีวิวที่ 1 และการแก้รอบ 2 (2026-12-04 21:18:25 +07)
 
 - **ผลรอบ 1 ที่ `66c8a0f`:** `blocked_security` ([plan-013-review.md](plan-013-review.md)) Blocker 1 (B1) เป็น regression ของ W1 เทียบกับ base: การติดตามไดเรกทอรีแทนที่การตีความ path เดิมแทนที่จะเพิ่มเข้าไป จึงมีคำสั่งธรรมดาที่ base บล็อกแต่ `66c8a0f` ปล่อย
-- **แก้รอบ 2 (ยังไม่ commit):**
+- **แก้รอบ 2 (commit `191ce0f`):**
   - B1: ตรวจ path ทั้งก่อนและหลังการเปลี่ยนไดเรกทอรี ทดสอบเทียบ base ด้วยคำสั่ง 452 แบบ × 2 role: ไม่มีกรณีที่ base บล็อกแล้วตัวใหม่ปล่อย
   - M5: ตัวแปรข้ามสำหรับ tool แยกเป็น `SDLC_ALLOW_PROTECTED_TOOLS` ไม่แตะ pre-commit และ agent ตั้งเองในคำสั่งไม่ได้ **เปลี่ยนจากที่ §4 W2 เดิมระบุ**
   - M3 (ความเห็นผู้ตรวจ): ข้อยกเว้น `.sdlc/**` ของ role `main` เหลือ `.sdlc/security/**`
@@ -143,3 +143,21 @@ Revert change ของ PLAN-013 เป็นชุดเดียว ถ้า 
 - **ไม่แก้ในแผนนี้ (บันทึกเป็นข้อจำกัดของ guard แบบ static):** โครงสร้างคำสั่ง shell และรูปแบบ redirect ที่ guard ไม่วิเคราะห์ (พบ M1 และ M2 ของผู้รีวิว ทั้งสองมีอยู่ก่อน PLAN-013) รายละเอียดเก็บในหลักฐานส่วนตัว ผู้อนุมัติตัดสินว่าจะเปิดแผนติดตามหรือไม่
 - **Patch รอบ 2:** เก็บในที่เก็บส่วนตัวนอก Git (SHA-256 `5f2c11ccda565aa13870fb0308ceaf4ea62b81f6745de1fc3b0a6ca762db7344`) ใช้ต่อจาก commit `66c8a0f`
 - **ผลตรวจบนสำเนา (macOS):** unit test 289 ตัวผ่าน (ข้าม 4) บน Python 3.14 และ 3.11
+
+## 12. รอบรีวิวที่ 2 และการแก้รอบ 3 (2026-12-04)
+
+- **ผลรอบ 2 ที่ `191ce0f`:** ผู้ตรวจโค้ด `approved_for_human_gate` ผู้ตรวจ security `approved_with_conditions` B1 ปิดแล้ว (ทดสอบเทียบ base หลายหมื่นกรณี ไม่มีกรณีที่ base บล็อกแล้วตัวใหม่ปล่อย) ตัวแปร `SDLC_ALLOW_PROTECTED_TOOLS` ตั้งเองจาก session ไม่ได้
+- **Human เลือกแก้ในรอบ 3:** ข้อความในแชต "แก้ S2-01,04,08 + docs"
+  - S2-08: redirect ที่เขียนติดคำสั่ง (`>`, `>>`, `>|`, `>&`, `<`) ถูกวิเคราะห์เหมือนรูปแบบที่มีช่องว่าง
+  - S2-01: ไฟล์ปลายทาง `--out` ของ `sdlc_trace.py export` นับเป็น write target
+  - S2-04: symlink ของโฟลเดอร์แม่ถูกตามไปที่ปลายทางจริงแม้ไฟล์ยังไม่มี รวมข้อยกเว้น `.sdlc/security/**`
+  - เอกสาร: ปรับถ้อยคำ loader (S2-06), fail-closed cd (S2-07), §5.3, จำนวน test, คู่มือ trace และ threat model
+- **ไม่แก้ในแผนนี้ (ID และผลกระทบสั้น ๆ รายละเอียดอยู่ในหลักฐานส่วนตัว):**
+  - S2-02: `run_evals.py --mode contract *` รับ argument ที่ทำให้ `--mode` เปลี่ยนได้ จึงไม่บังคับ "contract เท่านั้น" (ช่องทางเดียวกันมีอยู่แล้วผ่าน `python3 -m unittest*`)
+  - S2-03: `.claude/settings.local.json` ไม่อยู่ใน protected globs
+  - S2-05: worktree ซ้อน worktree ถูกตัดชื่อชั้นเดียว
+  - S2-07: การเปลี่ยนไดเรกทอรีที่อยู่ในโครงสร้างคำสั่งที่ guard ไม่วิเคราะห์ ไม่ถูกนับเป็น cd ที่ไม่รู้ปลายทาง
+  - `worktree.py *` ใน allow list รับ subcommand ทั้งหมด
+  - M1 และ M2 (รูปแบบ shell ที่ guard ไม่วิเคราะห์) ยังเปิด ลดลงบางส่วนจาก S2-08
+  - R2-m1 (ตรงกับ S2-06) และ R2-m4 (ตัวแปร override ที่ฝังในไฟล์ตั้งค่า shell)
+  Human ตัดสินใน Gate 3 ว่าจะเปิดแผนติดตามหรือไม่

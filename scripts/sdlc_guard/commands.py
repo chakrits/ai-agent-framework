@@ -115,6 +115,8 @@ def split_segments(command: str, family: str) -> list[str]:
         elif ch in quotes:
             quote = ch
             buf.append(ch)
+        elif ch in "|&" and buf and buf[-1] == ">":
+            buf.append(ch)  # '>|' and '>&' are redirects, not a pipeline or a background marker
         elif ch in ";|&\n":
             segs.append("".join(buf))
             buf = []
@@ -125,6 +127,63 @@ def split_segments(command: str, family: str) -> list[str]:
         i += 1
     segs.append("".join(buf))
     return [s.strip() for s in segs if s.strip()]
+
+
+def _space_redirects(segment: str, family: str) -> str:
+    """Put spaces around unquoted ``>``, ``>>``, ``>|`` and ``<`` so a glued redirect (``echo x>file``) tokenizes
+    like a spaced one. ``2>``, ``&>``, ``>&1``, heredocs (``<<``), here-strings and process substitution stay as written."""
+    escape = {"posix": "\\", "powershell": "`", "cmd": "^"}[family]
+    quotes = {"'", '"'} if family != "cmd" else {'"'}
+    out: list[str] = []
+    quote: str | None = None
+    n = len(segment)
+    i = 0
+    while i < n:
+        ch = segment[i]
+        if ch == escape and quote != "'" and i + 1 < n:
+            out.append(ch + segment[i + 1])
+            i += 2
+            continue
+        if quote:
+            if ch == quote:
+                quote = None
+            out.append(ch)
+            i += 1
+            continue
+        if ch in quotes:
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        nxt = segment[i + 1] if i + 1 < n else ""
+        if ch == "<" and nxt in {"<", "("}:
+            while i < n and segment[i] == "<":
+                out.append("<")
+                i += 1
+            continue
+        if ch == ">" and nxt == "(":
+            out.append(">(")
+            i += 2
+            continue
+        if ch in "<>":
+            j = i + 1
+            if ch == ">":
+                while j < n and segment[j] == ">":
+                    j += 1
+                if j < n and segment[j] == "|":
+                    j += 1
+            written = "".join(out)
+            attached = bool(re.search(r"(?:^|\s)\d$", written)) or written[-1:] in {"&", "*"}
+            if written and not attached and not written[-1].isspace():
+                out.append(" ")
+            out.append(segment[i:j])
+            if not (j < n and segment[j] == "&"):
+                out.append(" ")
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _windows_tokens(segment: str, family: str) -> list[str]:
@@ -373,7 +432,7 @@ def analyze(command: str, family: str) -> CommandFacts:
             m = _CMD_ASSIGN_RE.match(seg)
             if m:
                 facts.assignments.add(m.group(1).upper())
-        raw_tokens = tokenize(seg, family)
+        raw_tokens = tokenize(_space_redirects(seg, family), family)
         if family == "posix":
             raw_tokens = _strip_subshell_parens(raw_tokens)
         tokens: list[str] = []
@@ -381,11 +440,22 @@ def analyze(command: str, family: str) -> CommandFacts:
         i = 0
         while i < len(raw_tokens):
             tok = raw_tokens[i]
+            if tok == "<":
+                # Input redirection reads: judge the file as a path, never as a write target.
+                if i + 1 < len(raw_tokens):
+                    add(raw_tokens[i + 1], shell_dir, False)
+                i += 2
+                continue
             m = _REDIRECT_RE.match(tok)
             if m and tok[0] in "0123456789&*>":
-                target = m.group(1) or (raw_tokens[i + 1] if i + 1 < len(raw_tokens) else "")
-                if not m.group(1):
+                target = m.group(1)
+                if target.startswith("|"):
+                    target = target[1:]
+                if not target:
                     i += 1
+                    target = raw_tokens[i] if i < len(raw_tokens) else ""
+                if target.startswith("&") and not re.fullmatch(r"&(?:\d+|-)", target):
+                    target = target[1:]  # '>&file' writes the file; '>&2' and '>&-' only duplicate or close a descriptor
                 if target and not target.startswith("&") and target.casefold() not in {"/dev/null", "nul", "$null"}:
                     redirects.append(target)
                 i += 1
@@ -428,7 +498,20 @@ def analyze(command: str, family: str) -> CommandFacts:
     return facts
 
 
+def _trace_out_targets(tokens: list[str]) -> list[str]:
+    """``sdlc_trace.py export --out FILE`` creates or overwrites FILE."""
+    for i, tok in enumerate(tokens):
+        if tok.replace("\\", "/").rsplit("/", 1)[-1].casefold().endswith("sdlc_trace.py"):
+            rest = tokens[i + 1 :]
+            out = _flag_value(rest, "--out") if "export" in rest else None
+            return [out] if out else []
+    return []
+
+
 def _write_targets(tokens: list[str], family: str) -> list[str]:
+    extra = _trace_out_targets(tokens)
+    if extra:
+        return extra
     cmd = _base(tokens[0])
     args = tokens[1:]
     pos = _positional(args, family)

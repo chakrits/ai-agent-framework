@@ -179,3 +179,47 @@ verdict: blocked_security
 - **Reviewer:** `[Human Maintainer / Tech Lead]`
 - **Decision:** `Pending` (`Approved` / `Changes Requested`)
 - **Timestamp:** `Pending`
+
+---
+
+# Round 2 · รีวิว commit `191ce0f` (บน `66c8a0f`, base `e3e2a92`)
+
+- **ผู้ตรวจ:** `code-reviewer-agent` (ไม่ใช่ผู้เขียนโค้ด) · 2026-12-04
+- **verdict รอบ 2:** `approved_for_human_gate` (ไม่มี Blocker และไม่มี Major ใหม่; ข้อค้างจากรอบ 1 คือ M1/M2 ซึ่งแผนบันทึกเป็นข้อจำกัดแล้ว รอ Human ตัดสินในตาราง Gate 3 ด้านบน ซึ่งผู้ตรวจไม่ได้กรอกและคงสถานะ Pending)
+- **วิธีตรวจ:** อ่าน diff `66c8a0f..191ce0f` และ `e3e2a92..191ce0f` ก่อนอ่าน digest, differential เทียบ base ด้วยชุดคำสั่งของผู้ตรวจเอง, mutation บนสำเนา, รัน test เต็ม (`python3 -m unittest discover -s tests`: 289 test, OK, skipped=4), `sync-adapters.py --check` และ `validate-contracts.py --check-defaults` ผ่าน
+
+## สถานะข้อค้นพบรอบ 1
+
+| ID | สถานะ | หลักฐานของผู้ตรวจรอบ 2 |
+| :--- | :--- | :--- |
+| B1 | **แก้แล้ว** | `commands.py` `add()` (บรรทัด 359-364) ใส่ทั้ง token เดิมและ token ที่ resolve แล้วเป็น `path_tokens` และ `write_targets` differential ด้วยคำสั่งชุดใหม่ของผู้ตรวจ (POSIX 26,626 กรณี: รูปแบบ `cd` ที่ล้มเหลว / `\|\|` / subshell / pipeline / background / `pushd`+`popd` / `git -C` / ตัวแปร × รูปแบบเขียน 20 แบบ × เป้าหมาย 19 แบบ × 2 role; PowerShell และ Bash บน host Windows 23,040 กรณี รวม `Set-Location`, `sl`, `Push-Location`, `Pop-Location`, `cd /d`, CRLF; และ cwd อีก 4 แบบรวมใน `.worktrees/X`) ได้ **0 กรณีที่ base บล็อกแต่ `191ce0f` ปล่อย** (ปล่อยน้อยลงรวม 9,131 + 3,800 กรณี) |
+| S-M5 / M5 | **แก้แล้ว** | ตัวแปรแยกเป็น `SDLC_ALLOW_PROTECTED_TOOLS` (`policy.json` บรรทัด 28) hook อ่านจาก `os.environ` ของ process hook เท่านั้น (`sdlc_hook.py` 141, 158) ไม่อ่านจาก payload (ทดสอบ `env` ใน payload ไม่มีผล) คำสั่งที่ตั้งตัวแปรในรูปแบบ prefix / `export` / `env` / `declare` ถูกบล็อกผ่าน `HUMAN_ONLY_OVERRIDES` (ลบรายการออกแล้ว test fail) ตัวแปร commit เดิมไม่เปิด tool write; `precommit.py` ไม่เปลี่ยนใน diff และยังอ่านเฉพาะ `SDLC_ALLOW_PROTECTED` |
+| S-M3 / M3 | **แก้แล้ว** | `protected_writes_except` ของ `main` เหลือ `.sdlc/security/**`; `.sdlc/trace.json`, `traces/`, `state/` ถูกบล็อก (test ครอบ) |
+| M4 | **แก้แล้ว** | `guard.py` `tracked_for` + `paths.worktree_name` ใช้ index ของ worktree ตรวจกับ checkout จริง (root = checkout หลัก): test ที่ commit เฉพาะ branch ของ worktree ถูกบล็อก, ไฟล์ใหม่ผ่าน, ชื่อตัวพิมพ์ต่าง / worktree ที่ไม่มีอยู่ / `..` ถูกบล็อก, path แบบ Windows (`\`, ตัวพิมพ์ต่าง, `//?/`) แยกชื่อ worktree ถูกต้อง |
+| ลำดับ loader (W3) | **แก้เกือบครบ** | submodule รับเฉพาะ `<name>.py` ตรวจแล้ว ดูข้อ R2-m1 สำหรับส่วนที่เหลือ |
+| m3 (allow list) | **แก้แล้ว** | `.claude/settings.json` และ `trace_hooks.py` จำกัด `run_evals.py` ที่ `--mode contract` ตรงกัน (mutation ทั้งสองจุดถูก test จับ) `sync-adapters.py --check` ผ่าน |
+| M1 | **ค้าง** (ตามที่แผน §11 บันทึก) | ไม่ใช่ regression ของรอบนี้; ผู้ตรวจไม่ได้ตรวจซ้ำรูปแบบที่ค้าง เพราะขอบเขตรอบ 2 คือยืนยันการแก้ ไม่ใช่ขยายการค้นหา |
+| M2 | **ค้าง** (ตามที่แผน §11 บันทึก) | เหมือน M1 |
+| m1, m2, m4-m8 | m2 แก้บางส่วน ที่เหลือไม่เปลี่ยน | ดู R2-m2 |
+
+## ข้อค้นพบรอบ 2
+
+| ID | ระดับ | ตำแหน่ง | ข้อค้นพบ (ไม่ใส่วิธีทำซ้ำ) | ข้อเสนอ |
+| :--- | :--- | :--- | :--- | :--- |
+| R2-m1 | Minor | `scripts/sdlc_hook.py:40-51`, `scripts/sync-adapters.py:27-38` | finder คืน `None` เมื่อไม่มี `<name>.py` ทำให้ import ตกไปที่ finder มาตรฐานซึ่งยังหา package directory หรือไฟล์ sourceless ใต้ `sdlc_guard` ได้ ผู้ตรวจยืนยันบนสำเนา ปัจจุบันไม่มีโค้ดของ framework import ชื่อ module ที่ไม่มีไฟล์ `.py` จึงไม่มีผลต่อ flow จริง แต่ข้อความแผน §4 W3 ("รับเฉพาะ `<name>.py`") ตรงเฉพาะกรณีที่ module มีอยู่ | ให้ finder ปฏิเสธ (raise `ModuleNotFoundError`) ทุกชื่อใต้ namespace ที่ไม่มี `<name>.py` หรือแก้ข้อความแผนให้ระบุขอบเขตนี้ |
+| R2-m2 | Minor | `tests/test_guard_hardening.py` | mutation sanity: 13 จาก 15 การย้อนการแก้ที่ลอง ถูก test จับ (B1 ทั้งสองทิศ, ชื่อตัวแปร, `.sdlc/**`, index ของ worktree, `HUMAN_ONLY_OVERRIDES`, ข้อความบล็อก, allow list ทั้ง 2 จุด, `worktree_name`, package dir ของ `sdlc_hook.py`) ที่รอดมี 2 จุด: (ก) loader ของ `sync-adapters.py` ไม่มี test เลย (ย้อนกลับเป็นแบบรับ package dir แล้ว test ยังผ่าน; ค้างจาก round-1 m2) (ข) เงื่อนไขชั้นเดียว (`count(".") == 1`) ไม่มี test อีกทั้งไม่มี test ว่า `SDLC_ALLOW_PROTECTED_TOOLS` ไม่ผ่อน pre-commit | เพิ่ม test 3 ข้อ |
+| R2-m3 | Minor | `docs/plans/plan-013-guard-hardening.md` §5 ข้อ 3, §9, §11; `docs/guides/agent-trace-manual.md:85` | ถ้อยคำล้าสมัย: §5 ข้อ 3 ยังระบุว่า `main` เขียน protected ด้วยคำสั่ง shell ได้ exit 2 (เกินจริงเมื่อเทียบกับ M2 ที่ §11 รับว่าค้าง); §9 ยังเขียน "24 test" และ "47 กรณีย่อย" (ตอนนี้ 30 test); §11 ยังเขียน "ยังไม่ commit" ทั้งที่ commit แล้ว และเขียนว่าเทียบ base 452 แบบ (ตัวเลขเล็กกว่าที่ผู้ตรวจพบว่าทำได้จริง ไม่เป็นปัญหา); คู่มือ trace บรรทัด 85 บอกว่า agent หลักแก้ `.sdlc/trace.json` ตรง ๆ ได้ ซึ่งไม่ตรงกับ S-M3 ที่แก้แล้ว (เข้มขึ้น ไม่ใช่ช่องโหว่) | แก้ถ้อยคำ |
+| R2-m4 | Minor | `docs/guides/guard-threat-model.md` | ตัวแปร override ตั้งผ่านไฟล์ตั้งค่า shell ของผู้ใช้เพื่อให้มีผลใน session ถัดไปได้ด้วยคำสั่งที่ guard ไม่มองว่าเป็นการตั้งตัวแปร เป็นความเสี่ยงชนิดเดียวกับ R-2 (ไฟล์ตั้งค่าในเครื่อง) และมีอยู่ก่อนกับ `SDLC_ALLOW_PROTECTED` ไม่ใช่ regression | เพิ่มหนึ่งบรรทัดใต้ R-2 |
+| R2-n1 | Info | cross-platform | `.cmd` เป็น CRLF ตาม `.gitattributes`; test อ่านด้วย `read_text` จึงไม่สะดุดที่ CRLF; test W5 ชนิดพฤติกรรมยังข้ามบน macOS ตามที่รู้ (W5-V ยังเปิด) path Windows ของ M4 ตรวจแบบ static ไม่ได้รันบน Windows จริง | ยืนยันบน CI หลัง push |
+
+ไม่พบ regression ใหม่ ข้อความบล็อกใหม่ (คำแนะนำให้รันจาก root) ปรากฏจริงและมี test (ลบข้อความแล้ว test fail) ไม่พบการอ้างเกินจริงใน threat model ฉบับปัจจุบัน
+
+## Council Pressure-Test (รอบ 2)
+- **Contrarian (เก็บไว้ตามที่ตั้งใจ):** "B1 ถูกแก้ด้วยการตรวจทั้งสองการตีความ ซึ่งปลอดภัยโดยการเพิ่ม false positive ไม่ใช่โดยความเข้าใจ shell ที่ถูกต้อง ผู้ใช้ที่เจอ block จะเรียนรู้ว่าต้องเลี่ยง `cd` แล้วจะหาทางอ้อมแทน"
+- **Outsider:** ข้อความบล็อกใหม่แนะวิธีออกแล้ว แต่ผู้อ่านยังไม่รู้ว่ากฎของ `main` กับ `dev-coding-agent` ต่างกันอย่างไร ควรมีหนึ่งย่อหน้าในคู่มือ dev
+- **Executor:** ทางเล็กสุดก่อน push คือ test ของ R2-m2 และแก้ถ้อยคำ R2-m3 (ไม่แตะ protected path); R2-m1 ต้อง Human apply เพราะอยู่ใน protected
+- **Blind-spot check:** รอบนี้ทำ differential เทียบ base ตามที่รอบ 1 ระบุแล้ว สิ่งที่ยังไม่ได้ทำคือเทียบกับ shell จริง (M1/M2 ค้าง) และการวัดเวลา hook บน OS อื่น
+- **Next step:** ให้ Human ตัดสิน M1/M2 และ R-1 ถึง R-4 ในตาราง Gate 3 ด้านบน แล้วจึง push; ตารางยังเป็น Pending ทุกช่อง
+
+## Evidence ที่ไม่ใส่ใน repo
+ชุดคำสั่งและผลเทียบ base เก็บเฉพาะในเครื่องของผู้ตรวจ ไม่ได้ commit

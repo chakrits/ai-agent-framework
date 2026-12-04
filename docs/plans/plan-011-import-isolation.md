@@ -6,7 +6,7 @@ owner: main agent session (design และเตรียม patch) / Human mai
 status: merged
 merged: 2026-11-27 21:16:26 +07 (PR #19, merge commit a090409)
 released_in: v0.3.3
-gate3_risk_confirmation: pending
+gate3_risk_confirmation: recorded 2026-12-04 20:04:16 +07
 created: 2026-11-27 18:55:13 +07 (Asia/Bangkok)
 ---
 
@@ -180,7 +180,7 @@ Revert change ของ PLAN-011 เป็นชุดเดียว (launcher,
 | SEC-B1 | ปิดตามขอบเขต §1 (เทสต์บน macOS และ CI สามระบบปฏิบัติการ) |
 | §5 ข้อ 7 (encoding บน Windows) | CI Windows ผ่านโดยไม่พบปัญหา แต่ไม่มี test เฉพาะที่ตั้งตัวแปร `PYTHONUTF8` / `PYTHONIOENCODING` จึงยังเป็น Minor เปิดอยู่ |
 | MAJ-3 (ตรวจบน Windows) | **ยังไม่ได้ตรวจ** ผลบน CI ข้างต้นไม่ได้ทดสอบประเด็นนี้ |
-| BLK-1, §8 ข้อ 3 (ที่ขยายใน §11), MAJ-1, MAJ-3, SEC-M4 | **เปิดอยู่** รับความเสี่ยงตาม §11 แต่ Human ยังไม่ได้กรอกตารางยืนยันตามรหัสข้อ (`gate3_risk_confirmation: pending`) ไม่มีแผนติดตามที่ระบุเลขแผน ผู้รับผิดชอบ หรือวันทบทวน |
+| BLK-1, §8 ข้อ 3 (ที่ขยายใน §11), MAJ-1, MAJ-3, SEC-M4 | **เปิดอยู่** Human ยืนยันการรับความเสี่ยงทั้ง 5 ข้อเป็น Yes ใน review record เมื่อ 2026-12-04 20:04:16 +07 หลัง merge แผนติดตามคือ PLAN-013 (ร่าง) ผู้รับผิดชอบและวันทบทวนยังไม่ระบุ ส่วนการตัดสิน Gate 3 ใน review record ยัง `Pending` |
 | Minor (code review m1, m3–m7, m9; security D-1, N-1 ถึง N-4 และรายการอื่นในรายงานที่เก็บนอก repository) | เปิดอยู่ ให้ประเมินในแผนติดตาม |
 | ผล INT-001 รอบ 8 | ยังไม่ได้นำเข้า repository (ยังอยู่ใน worktree ของ INT-001) |
 

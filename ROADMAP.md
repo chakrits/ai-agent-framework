@@ -106,8 +106,8 @@
 > แผนและผลรีวิว: [plan-011-import-isolation.md](docs/plans/plan-011-import-isolation.md) · [plan-011-review.md](docs/plans/plan-011-review.md) · merge [PR #19](https://github.com/chakrits/ai-agent-framework/pull/19) (`a090409`) · release [`v0.3.3`](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.3.3) ([PR #20](https://github.com/chakrits/ai-agent-framework/pull/20), `e3e2a92`)
 - [x] Entry point ของ guard, validator และ eval แยกเส้นทาง import ของตัวเอง และ launcher ใช้ `-I` (SEC-B1) — CI 6/6 เขียวรวม Windows ([run 46013912563](https://github.com/chakrits/ai-agent-framework/actions/runs/46013912563)), ผู้รีวิวทดลองถอยกลับจุดโหลดทั้ง 7 จุดแล้ว test fail ครบ
 - [x] Hook บล็อกเมื่อโหลด guard ไม่สำเร็จ (Amendment A1)
-- [ ] Gate 3: ผู้อนุมัติยืนยันการรับความเสี่ยงตามรหัสข้อในตารางของ review record (ยัง `Pending`)
-- [ ] **ข้อระดับ High ที่ยังเปิดอยู่และข้อ Medium ที่ Human รับไว้ชั่วคราว** (รายละเอียดไม่เผยแพร่ ดู review record) ยังไม่มีแผนติดตามที่ระบุเลขแผน
+- [x] ผู้อนุมัติยืนยันการรับความเสี่ยงตามรหัสข้อในตารางของ review record (2026-12-04 หลัง merge) — การตัดสิน Gate 3 ยัง `Pending`
+- [ ] **ข้อระดับ High ที่ยังเปิดอยู่และข้อ Medium ที่ Human รับไว้ชั่วคราว** (รายละเอียดไม่เผยแพร่ ดู review record) แผนติดตาม PLAN-013 (ร่าง)
 - [ ] Minor ที่เปิดอยู่ และการตรวจ MAJ-3 บน Windows
 
 ### P6: Runtime Registry & Work Records — ⬜

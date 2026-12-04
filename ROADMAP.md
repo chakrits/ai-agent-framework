@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-11-27 (PLAN-009 closeout)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-04 (PLAN-011 closeout)
 
 ## สถานะที่ใช้
 
@@ -67,7 +67,7 @@
 - [x] Versioning: `version.txt` (SemVer, เริ่ม `0.1.0`) + release-please + `CHANGELOG.md` + commit-msg hook บังคับ Conventional Commits + `LICENSE` (MIT) + `CONTRIBUTING.md` + README badges
 - [x] Governance quick fixes: constitution อ้าง `policy.json` แทน `.sdlc` ที่คลุมเครือ, ลบ permission ปลอมใน `settings.json`, อัปเดต PR/MR templates, สแกนเนื้อหา staged diff หา secret ใน pre-commit
 - [x] แก้ guard ให้นับ override env var เฉพาะที่มีผลจริง (ไม่นับข้อความใน quote/heredoc) + อัป `actions/checkout@v5`, `setup-python@v6`
-- [x] Release แรกและรอบถัดไปผ่าน release-please: `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.3.2` ([releases](https://github.com/chakrits/ai-agent-framework/releases)); Discussions เปิดแล้ว และ GitHub Actions สร้าง Release PR ได้ (PR #1, #3, #8, #15)
+- [x] Release แรกและรอบถัดไปผ่าน release-please: `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3` ([releases](https://github.com/chakrits/ai-agent-framework/releases)); Discussions เปิดแล้ว และ GitHub Actions สร้าง Release PR ได้ (PR #1, #3, #8, #15, #20)
 - [x] แก้เทสต์ `test_eval_runner` ที่ fail บน Windows CI มาตั้งแต่ `main` `eca7f22`: fixture ลบ `.git` ที่เป็น read-only ไม่ได้ (`8c4ae79`, PR #4) — CI 6/6 เขียวที่ [run 45005508352](https://github.com/chakrits/ai-agent-framework/actions/runs/45005508352)
 - [ ] CI บน GitLab (ยังไม่ได้ผูก remote)
 - [x] ตั้ง branch protection บน `main` ด้วย ruleset [`protect-main`](https://github.com/chakrits/ai-agent-framework/rules/27836720) (ยืนยันผ่าน GitHub API เมื่อ 2026-11-27): ห้ามลบและห้าม force push, ต้องเปิด PR (required approvals = 0 เพราะมีผู้ดูแลคนเดียว, ต้อง resolve conversation), merge ได้เฉพาะ merge / rebase, required checks ครบ 6 jobs ของ CI matrix; Repository admin bypass ได้เฉพาะผ่าน PR
@@ -101,6 +101,14 @@
 - [ ] Independent review ผ่าน: รอบเดียวได้ `changes_requested` ก่อน merge และการแก้ `5662ae3` ยังไม่ได้รีวิวซ้ำ
 - [ ] M1: path / ชื่อผู้ใช้ยังหลุดใน trace export ได้ในรูปอื่น (รวม m2) — อ่านไฟล์ก่อน commit
 - [ ] m4, m6, m7 และเปลี่ยน `httpx` เป็น `httpx2` ตามคำเตือนใน CI
+
+### Guard Import Isolation (PLAN-011) — 🟡 Implemented
+> แผนและผลรีวิว: [plan-011-import-isolation.md](docs/plans/plan-011-import-isolation.md) · [plan-011-review.md](docs/plans/plan-011-review.md) · merge [PR #19](https://github.com/chakrits/ai-agent-framework/pull/19) (`a090409`) · release [`v0.3.3`](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.3.3) ([PR #20](https://github.com/chakrits/ai-agent-framework/pull/20), `e3e2a92`)
+- [x] Entry point ของ guard, validator และ eval แยกเส้นทาง import ของตัวเอง และ launcher ใช้ `-I` (SEC-B1) — CI 6/6 เขียวรวม Windows ([run 46013912563](https://github.com/chakrits/ai-agent-framework/actions/runs/46013912563)), ผู้รีวิวทดลองถอยกลับจุดโหลดทั้ง 7 จุดแล้ว test fail ครบ
+- [x] Hook บล็อกเมื่อโหลด guard ไม่สำเร็จ (Amendment A1)
+- [x] ผู้อนุมัติยืนยันการรับความเสี่ยงตามรหัสข้อในตารางของ review record (2026-12-04 หลัง merge) — การตัดสิน Gate 3 ยัง `Pending`
+- [ ] **ข้อระดับ High ที่ยังเปิดอยู่และข้อ Medium ที่ Human รับไว้ชั่วคราว** (รายละเอียดไม่เผยแพร่ ดู review record) แผนติดตาม PLAN-013 (ร่าง)
+- [ ] Minor ที่เปิดอยู่ และการตรวจ MAJ-3 บน Windows
 
 ### P6: Runtime Registry & Work Records — ⬜
 - [ ] `runtimes/registry.yaml` + `runtimes/<app>/runtime.yaml` (stack FE/BE/DB/Redis/API, คำสั่ง build/test/lint/run, env, ports, health)

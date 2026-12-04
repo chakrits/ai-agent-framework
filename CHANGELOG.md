@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.0](https://github.com/chakrits/ai-agent-framework/compare/v0.3.3...v0.4.0) (2026-12-04)
+
+
+### Features
+
+* bind Codex trace to work-item checkouts ([0f2315b](https://github.com/chakrits/ai-agent-framework/commit/0f2315bc0c477f61bb446e2308d87024bd1b2909))
+* enforce Standard plan checkpoint and full review routing ([73a0798](https://github.com/chakrits/ai-agent-framework/commit/73a0798d10dbbe6f22dc5e697835879107b14ec0))
+* improve governance continuity and work-item trace attribution ([74cd613](https://github.com/chakrits/ai-agent-framework/commit/74cd613ac2c350f779857a21d3a49ca29a9111d0))
+
 ## [0.3.3](https://github.com/chakrits/ai-agent-framework/compare/v0.3.2...v0.3.3) (2026-11-27)
 
 

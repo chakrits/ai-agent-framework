@@ -257,33 +257,53 @@ class TestFastAPIHttpEndpoints(unittest.TestCase):
         po_b_hdr = {"Authorization": "Bearer tok-po-b"}
         maint_a_hdr = {"Authorization": "Bearer tok-maint-a"}
 
+        checkpoint_gate = "Plan Checkpoint"
+        release_gate = "Gate 3: Release & Merge"
         started = self.client.post(
             "/runs",
             json={"work_type": "test_or_docs_only", "summary": "Update docs", "scope": "team-a"},
             headers=po_a_hdr,
         ).json()
         run_id = started["run_id"]
+        approval_url = f"/runs/{run_id}/approve"
+        self.assertEqual(started["pending_gate"], checkpoint_gate)
+        self.assertEqual(started["stages_completed"], [])
 
         # Same role in different scope cannot GET or approve -> 403
         self.assertEqual(self.client.get(f"/runs/{run_id}", headers=po_b_hdr).status_code, 403)
+        cross_scope = self.client.post(approval_url, json={"expected_gate": checkpoint_gate}, headers=po_b_hdr)
+        self.assertEqual(cross_scope.status_code, 403)
+
+        # The Maintainer can approve the checkpoint but cannot jump to Gate 3.
+        out_of_order = self.client.post(approval_url, json={"expected_gate": release_gate}, headers=maint_a_hdr)
+        self.assertEqual(out_of_order.status_code, 409)
+        checkpoint_forbidden = self.client.post(approval_url, json={"expected_gate": checkpoint_gate}, headers=po_a_hdr)
+        self.assertEqual(checkpoint_forbidden.status_code, 403)
+        pending = self.client.get(f"/runs/{run_id}", headers=maint_a_hdr).json()
+        self.assertEqual(pending["pending_gate"], checkpoint_gate)
+        self.assertEqual(pending["stages_completed"], [])
+
+        approved = self.client.post(approval_url, json={"expected_gate": checkpoint_gate}, headers=maint_a_hdr)
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(approved.json()["pending_gate"], release_gate)
+        self.assertEqual(approved.json()["approved_gates"], [checkpoint_gate])
+        self.assertEqual(approved.json()["stages_completed"], ["author_tests_or_docs", "lightweight_review"])
+
+        replay = self.client.post(approval_url, json={"expected_gate": checkpoint_gate}, headers=maint_a_hdr)
+        self.assertEqual(replay.status_code, 409)
 
         # PO cannot approve Gate 3 -> 403
-        forbidden = self.client.post(
-            f"/runs/{run_id}/approve", json={"expected_gate": "Gate 3: Release & Merge"}, headers=po_a_hdr
-        )
+        forbidden = self.client.post(approval_url, json={"expected_gate": release_gate}, headers=po_a_hdr)
         self.assertEqual(forbidden.status_code, 403)
 
         # Maintainer in team-a approves Gate 3 -> 200 completed
-        ok = self.client.post(
-            f"/runs/{run_id}/approve", json={"expected_gate": "Gate 3: Release & Merge"}, headers=maint_a_hdr
-        )
+        ok = self.client.post(approval_url, json={"expected_gate": release_gate}, headers=maint_a_hdr)
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(ok.json()["status"], "completed")
 
         # Duplicate retry -> 409 Conflict
-        dup = self.client.post(
-            f"/runs/{run_id}/approve", json={"expected_gate": "Gate 3: Release & Merge"}, headers=maint_a_hdr
-        )
+        self.assertEqual(ok.json()["approved_gates"], [checkpoint_gate, release_gate])
+        dup = self.client.post(approval_url, json={"expected_gate": release_gate}, headers=maint_a_hdr)
         self.assertEqual(dup.status_code, 409)
 
 

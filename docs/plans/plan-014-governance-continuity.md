@@ -2,8 +2,9 @@
 plan_id: PLAN-014
 work_type: framework_change
 risk_tier: high
-status: approved_in_progress
+status: merged
 baseline_sha: fc5a80b5fab50fbadfe836fb6991e8f6e4f5f5f4
+merged: "2026-12-04 23:16:15 +07 (PR #23, merge commit 74cd613)"
 ---
 
 # PLAN-014 · Governance Continuity
@@ -12,7 +13,9 @@ baseline_sha: fc5a80b5fab50fbadfe836fb6991e8f6e4f5f5f4
 >
 > **Route** Framework Change → Human Gate 2 → implement and independently verify → Human Gate 3. This document is the Framework Spec and implementation plan.
 
-**Gate 2** Approved by the Human maintainer in this Codex chat on 2026-12-04 at approximately 22:17 +07. Reference is the message “อนุมัติ **PLAN-014**”. Approval covers the implementation scope in §§2–5. The separate work-item ID used for the live trace evidence is pending.
+**Gate 2** Approved by the Human maintainer in this Codex chat on 2026-12-04 at approximately 22:17 +07. Reference is the message “อนุมัติ **PLAN-014**”. Approval covers the implementation scope in §§2–5.
+
+**Merge** The Human maintainer merged [PR #23](https://github.com/chakrits/ai-agent-framework/pull/23) into `main` at 23:16:15 +07 on 2026-12-04. GitHub reports all six checks passed on final head `7791bc8`. See the [CI run](https://github.com/chakrits/ai-agent-framework/actions/runs/47373337030) and the remaining evidence in [tracking issue #22](https://github.com/chakrits/ai-agent-framework/issues/22).
 
 ## 1. Evidence and decision
 
@@ -93,7 +96,7 @@ Implementation notes. The metadata store uses the canonical trace directory and 
 
 Codex v0.174.0 queues the compact source in session memory after installing compacted history and consumes that queue in the following turn. An in-memory queue is consistent with a delivery gap when the host reloads a thread, but the pilot does not establish whether a reload or another dispatch condition caused this observation. The [Core Bootloader](../workflow/core-bootloader.md#step-4-revalidate-the-route-before-changing-files) makes route revalidation before the first file change explicit even when the host does not surface a reminder. [OpenAI hook contract](https://developers.openai.com/codex/hooks#sessionstart) · [Versioned queue code](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/session/mod.rs#L5341) · [Versioned dispatch code](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/hook_runtime.rs#L135)
 
-The pilot results above are acceptance evidence for the framework change. The project's dedicated INT trace export and CI results remain pending for Gate 3.
+The pilot results are acceptance evidence for the framework change. The final CI matrix passed on Ubuntu, macOS and Windows with Python 3.10 and 3.12, including the FastAPI checkpoint lifecycle test fixed in `7791bc8`. The dedicated PLAN-014 INT trace export and live delivery of the post-compaction route reminder remained open at merge. The [independent review](plan-014-review.md) retains its recorded verdict. Track the missing evidence in [issue #22](https://github.com/chakrits/ai-agent-framework/issues/22).
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_trace*.py' -v

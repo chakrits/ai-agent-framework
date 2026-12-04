@@ -78,6 +78,9 @@ def join(base: str, rel: str, *, windows_host: bool) -> str:
     return canonical(f"{base_c.rstrip('/')}/{rel}", windows_host=windows_host)
 
 
+_WORKTREE_RE = re.compile(r"^\.worktrees/[^/]+/(.+)$", re.IGNORECASE)
+
+
 def to_repo_relative(
     path: str,
     *,
@@ -104,7 +107,10 @@ def to_repo_relative(
     if c_fold == r_fold:
         return ".", canon
     if c_fold.startswith(r_fold + "/"):
-        return canon[len(root) + 1 :], canon
+        rel = canon[len(root) + 1 :]
+        # A session working in .worktrees/<name>/ edits that worktree's copy of the repository: apply the same rules.
+        inside = _WORKTREE_RE.match(rel)
+        return (inside.group(1) if inside else rel), canon
     return None, canon
 
 

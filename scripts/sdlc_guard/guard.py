@@ -117,7 +117,9 @@ def decide(
     is_tracked: Callable[[str], bool],
 ) -> Decision:
     role = resolve_role(event, env)
-    role_rules: Mapping[str, Any] = policy.get("roles", {}).get(role, {})
+    roles: Mapping[str, Any] = policy.get("roles", {})
+    # A role the policy does not list (reviewers, explorers, plugin agents) gets the rules of the default role.
+    role_rules: Mapping[str, Any] = roles.get(role) or roles.get(policy.get("default_role", "main"), {})
     cwd = event.cwd or repo_root
     reasons: list[str] = []
 
@@ -130,7 +132,14 @@ def decide(
         ):
             reasons.append(f"Access to sensitive secret path is denied: {shown}")
         if write and role_rules and rel is not None:
-            if role_rules.get("deny_protected_writes") and paths.matches(rel, policy["protected_globs"]):
+            override = role_rules.get("human_override_env")
+            human_override = bool(override) and env.get(override) == "1"
+            if (
+                role_rules.get("deny_protected_writes")
+                and paths.matches(rel, policy["protected_globs"])
+                and not paths.matches(rel, role_rules.get("protected_writes_except", []))
+                and not human_override
+            ):
                 reasons.append(f"{role} cannot modify protected governance/contract path: {rel}")
             if paths.matches(rel, role_rules.get("ci_gate_globs", [])):
                 reasons.append(f"{role} cannot modify CI gate / validator scripts: {rel} (Framework Change route)")
@@ -165,6 +174,11 @@ def decide(
         )
         for tok in sorted(facts.path_tokens):
             check_path(tok, write=tok in facts.write_targets)
+        if role_rules.get("fail_closed_unresolved_cd") and facts.unresolved_writes:
+            reasons.append(
+                f"{role} cannot write relative paths after a directory change the guard cannot resolve: "
+                + ", ".join(sorted(facts.unresolved_writes))
+            )
 
     reasons = list(dict.fromkeys(reasons))
     return Decision(allowed=not reasons, reason="; ".join(reasons), reasons=reasons)

@@ -3,6 +3,8 @@ rem Cross-platform hook launcher for Windows cmd.exe / PowerShell (Codex command
 rem Picks the first working Python 3.10+ (py -3, python, python3) and runs scripts\sdlc_hook.py.
 rem Fail-closed: exit 2 when no suitable Python exists.
 setlocal
+rem Never resolve py / python / python3 from the current directory (cmd.exe does so first by default).
+set "NoDefaultCurrentDirectoryInExePath=1"
 set "ENTRY=%~dp0..\sdlc_hook.py"
 set "CHECK=import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)"
 

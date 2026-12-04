@@ -82,6 +82,8 @@ class CommandFacts:
     write_targets: set[str] = field(default_factory=set)
     path_tokens: set[str] = field(default_factory=set)
     assignments: set[str] = field(default_factory=set)
+    # Relative write targets that follow a directory change the guard cannot resolve (variable, ~, -, popd, bare cd).
+    unresolved_writes: set[str] = field(default_factory=set)
 
 
 def _base(token: str) -> str:
@@ -271,10 +273,92 @@ def _strip_prefixes(tokens: list[str], family: str) -> tuple[list[str], set[str]
     return rest, assigned
 
 
+_CD_COMMANDS = {
+    "posix": {"cd", "pushd", "chdir"},
+    "powershell": {"cd", "chdir", "pushd", "set-location", "sl", "push-location"},
+    "cmd": {"cd", "chdir", "pushd"},
+}
+_UNKNOWN_DIR_MARKS = ("$", "`", "%", "*", "?", "~")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _is_anchored(path: str) -> bool:
+    """True for paths that do not depend on the current directory (or cannot be resolved statically)."""
+    return path.startswith(("/", "\\", "~", "$")) or _DRIVE_RE.match(path) is not None
+
+
+def _literal_dir(target: str | None) -> str | None:
+    """The directory argument if it is a plain literal path, else None (unknown)."""
+    if not target or target == "-" or any(mark in target for mark in _UNKNOWN_DIR_MARKS):
+        return None
+    return target
+
+
+def _apply_cd(current: str | None, target: str | None) -> str | None:
+    """New directory after a change from ``current`` (relative to the starting directory; None = unknown)."""
+    literal = _literal_dir(target)
+    if literal is None:
+        return None
+    if _is_anchored(literal):
+        return literal
+    if current is None:
+        return None
+    return literal if current == "" else current.rstrip("/\\") + "/" + literal
+
+
+def _cd_target(tokens: list[str], family: str) -> str | None:
+    args = tokens[1:]
+    if family == "powershell":
+        positional = _ps_param_values(args, {"-path", "-literalpath"}) or _positional(args, family)
+    else:
+        positional = _positional(args, family)
+    return positional[0] if positional else None
+
+
+def _git_dir(args: list[str], base: str | None) -> str | None:
+    """Directory in effect for a git command after its ``-C <dir>`` options."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "-C" and i + 1 < len(args):
+            base = _apply_cd(base, args[i + 1])
+            i += 2
+        elif a in {"-c", "--git-dir", "--work-tree"}:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            break
+    return base
+
+
+def _strip_subshell_parens(tokens: list[str]) -> list[str]:
+    if tokens and tokens[0].startswith("(") and not tokens[0].startswith("(("):
+        tokens = [tokens[0][1:], *tokens[1:]] if tokens[0][1:] else tokens[1:]
+    if tokens and tokens[-1].endswith(")") and "(" not in tokens[-1] and "$" not in tokens[-1]:
+        tokens = [*tokens[:-1], tokens[-1][:-1]] if tokens[-1][:-1] else tokens[:-1]
+    return tokens
+
+
 def analyze(command: str, family: str) -> CommandFacts:
     facts = CommandFacts(family=family, raw=command)
     if family == "posix":
         command = _strip_heredocs(command)
+    # Directory the shell is in, relative to where the command started. Kept across segments, also out of a
+    # subshell, which is the cautious reading. None means it can no longer be resolved.
+    shell_dir: str | None = ""
+
+    def add(token: str, base: str | None, write: bool) -> None:
+        resolved = token
+        if not _is_anchored(token) and base != "":
+            if base is None:
+                if write:
+                    facts.unresolved_writes.add(token)
+            else:
+                resolved = base.rstrip("/\\") + "/" + token
+        facts.path_tokens.add(resolved)
+        if write:
+            facts.write_targets.add(resolved)
 
     for seg in split_segments(command, family):
         if family == "powershell":
@@ -287,7 +371,10 @@ def analyze(command: str, family: str) -> CommandFacts:
             if m:
                 facts.assignments.add(m.group(1).upper())
         raw_tokens = tokenize(seg, family)
+        if family == "posix":
+            raw_tokens = _strip_subshell_parens(raw_tokens)
         tokens: list[str] = []
+        redirects: list[str] = []
         i = 0
         while i < len(raw_tokens):
             tok = raw_tokens[i]
@@ -297,29 +384,43 @@ def analyze(command: str, family: str) -> CommandFacts:
                 if not m.group(1):
                     i += 1
                 if target and not target.startswith("&") and target.casefold() not in {"/dev/null", "nul", "$null"}:
-                    facts.write_targets.add(target)
+                    redirects.append(target)
                 i += 1
                 continue
             tokens.append(tok)
             i += 1
+
+        for target in redirects:
+            add(target, shell_dir, True)
 
         tokens, assigned = _strip_prefixes(tokens, family)
         facts.assignments |= assigned
         if not tokens:
             continue
         facts.segments.append(tokens)
+        cmd = _base(tokens[0])
+        seg_dir = _git_dir(tokens[1:], shell_dir) if cmd == "git" else shell_dir
 
+        writes = set(_write_targets(tokens, family))
         for tok in tokens[1:]:
             if "=" in tok and tok.startswith("-"):
-                facts.path_tokens.add(tok.split("=", 1)[1])
+                value = tok.split("=", 1)[1]
             elif family == "powershell" and tok.startswith("-") and ":" in tok:
-                facts.path_tokens.add(tok.split(":", 1)[1])
+                value = tok.split(":", 1)[1]
             elif "=" in tok and re.fullmatch(r"[A-Za-z_]+=.+", tok):
-                facts.path_tokens.add(tok.split("=", 1)[1])
+                value = tok.split("=", 1)[1]
             elif not tok.startswith("-"):
-                facts.path_tokens.add(tok)
+                value = tok
+            else:
+                continue
+            add(value, seg_dir, value in writes)
+        for tok in writes:
+            add(tok, seg_dir, True)
 
-        facts.write_targets.update(_write_targets(tokens, family))
+        if cmd in _CD_COMMANDS[family]:
+            shell_dir = _apply_cd(shell_dir, _cd_target(tokens, family))
+        elif cmd == "popd":
+            shell_dir = None
     facts.path_tokens |= facts.write_targets
     return facts
 

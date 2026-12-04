@@ -1,0 +1,130 @@
+---
+plan_id: PLAN-013
+intent_ref: N/A (Framework Change · security fix)
+spec_ref: this document (Framework Spec, Gate 2)
+parent_plan: PLAN-011 (แผนติดตามของความเสี่ยงที่รับไว้ใน plan-011-review.md)
+owner: main agent session (design, test และเตรียม patch) / Human maintainer (Gate 2, apply protected patch, Gate 3)
+risk_tier: high
+status: approved_in_progress
+created: 2026-12-04 20:11:18 +07 (Asia/Bangkok)
+---
+
+# PLAN-013 · Guard Hardening หลัง PLAN-011
+
+> **ห้าม push จนกว่ารีวิวบน commit ในเครื่องจะผ่าน (§5)** repository เป็น public และแผนนี้อธิบายจุดอ่อนที่ยังเปิดอยู่บน `main`
+> **Route:** Framework Change → Gate 2 → Implement (test-first) → code review + security re-audit บน commit ในเครื่อง → push → CI → Gate 3
+> **Branch / Worktree:** `fix/PLAN-013-guard-hardening` · `.worktrees/PLAN-013` (local เท่านั้น) · **Baseline:** `origin/main` `e3e2a92` (v0.3.3)
+
+## 1. ปัญหาและขอบเขตการป้องกัน
+
+PLAN-011 ปิด SEC-B1 แล้ว แต่ Maintainer รับความเสี่ยง 5 ข้อไว้ชั่วคราว (ตาราง Gate 3 ใน [plan-011-review.md](plan-011-review.md), บันทึก 2026-12-04) แผนนี้เป็นแผนติดตามของทั้ง 5 ข้อ
+
+**Threat model ที่แผนนี้ใช้:** guard ป้องกัน agent ที่ทำผิดพลาดหรือถูก prompt injection ซึ่งใช้ tool ตามปกติ (Edit/Write และคำสั่ง shell ที่ guard อ่านได้) **guard ไม่ใช่ sandbox** ผู้ที่รันโค้ดใด ๆ ได้ตามใจย่อมแก้ไฟล์ของ guard ได้เสมอ ด่านสุดท้ายคือ CI บน checkout ที่สะอาด, branch protection และการรีวิวของ Human แผนนี้จึงตั้งเป้า **ปิดช่องที่ทำได้ด้วยคำสั่งธรรมดา** และ **บันทึกช่องที่เหลือให้ตรงความจริง** ไม่อ้างว่าทำให้ guard ปลอดภัยจากการถูกปิดทุกกรณี
+
+## 2. หลักฐาน (สรุปสาธารณะ)
+
+ยืนยันใหม่บนสำเนาชั่วคราวของ `e3e2a92` (macOS) เพราะรายงานฉบับเต็มของ PLAN-011 หายไปกับ scratchpad ตารางละเอียดพร้อมรูปแบบคำสั่งเก็บนอก repository ตาม §8 ข้อ 6
+
+| ข้อ | สรุป | สถานะการยืนยัน |
+| :--- | :--- | :--- |
+| BLK-1 | การวิเคราะห์คำสั่งไม่ติดตามการเปลี่ยนไดเรกทอรีภายในคำสั่ง จึง resolve path สัมพัทธ์ผิด และ role `main` ไม่มี rule ห้ามเขียน protected path | ยืนยันจากผลตัดสินของ guard (ไม่ได้รันคำสั่งที่ถาม) |
+| MAJ-1 | module ใน package ของ guard ถูกโหลดจาก bytecode cache ได้ | ยืนยันในสำเนาชั่วคราว |
+| MAJ-3 | launcher บน Windows อาจหยิบ interpreter ผิดตัว | ยังไม่ได้ยืนยันบน Windows |
+| §8 ข้อ 3 | allow list อนุญาตให้รัน script ใด ๆ ใต้ `scripts/` และ `evals/` โดยไม่ถาม | ยืนยันจากไฟล์ตั้งค่า |
+| SEC-M4 | `ci_gate_globs` ไม่ครอบ validator บางตัวและไฟล์ใหม่ | ยืนยันจากการอ่าน `policy.json` |
+
+## 3. ทางเลือก
+
+| ทางเลือก | ขอบเขต | ข้อดี / ข้อเสีย |
+| :--- | :--- | :--- |
+| **ALT 1 (แนะนำ)** ปิดช่องที่ทำด้วยคำสั่งธรรมดา | W1–W6 ใน §4 | แก้ตรงกลไกที่พบ, ทดสอบได้บนทุก OS ใน CI / ไม่ปิดการเขียนผ่าน interpreter หรือ script ที่ agent สร้างเอง (จำกัดด้วย W4 และบันทึกเป็นความเสี่ยงคงเหลือ) |
+| ALT 2 ALT 1 + ตรวจความสมบูรณ์ของไฟล์ guard ทุกครั้งที่ hook ทำงาน | เทียบไฟล์ guard กับ Git ก่อนตัดสิน ถ้าต่างให้บล็อก | จับการแก้ด้วยวิธีที่ static analysis มองไม่เห็น / ตัวตรวจอยู่ในไฟล์ที่ถูกแก้ได้เอง จึงปกป้องตัวเองไม่ได้, เพิ่มเวลาทุก tool call, บล็อก Human ระหว่างแก้ guard จนต้องมี override ไม่แนะนำ |
+| ALT 3 ใช้ sandbox ของ harness | เช่นตั้งค่า sandbox ของ Claude Code / Codex ให้ห้ามเขียน path ของ guard จากคำสั่ง shell | เป็นการบังคับระดับ OS จึงปิดการเขียนผ่าน interpreter ได้ / ต่างกันต่อ platform และเวอร์ชัน ต้องตรวจเอกสารและทดสอบจริงก่อน แนะนำให้ศึกษาเป็นงานแยกหลัง ALT 1 |
+
+## 4. Scope (ALT 1)
+
+| WS | ข้อที่แก้ | การเปลี่ยนแปลง |
+| :--- | :--- | :--- |
+| **W1** | BLK-1 | ให้การวิเคราะห์คำสั่งติดตามไดเรกทอรีภายในคำสั่งเดียว: `cd`, `pushd`, `chdir`, `cd /d` (cmd), `Set-Location` / `sl` / `Push-Location` (PowerShell) และ `git -C` แล้ว resolve path สัมพัทธ์ทุกตัวหลังจากนั้นด้วยไดเรกทอรีใหม่ ถ้าไดเรกทอรีปลายทางไม่แน่นอน (ตัวแปร, `-`, `~`, `popd`, ไม่มี argument) **เฉพาะ `dev-coding-agent`** ถูกบล็อกเมื่อมีเป้าหมายการเขียนแบบสัมพัทธ์ (fail closed กำหนดด้วยค่าใหม่ใน rule ของ role) role `main` ยังตรวจเฉพาะ path ที่ resolve ได้ เพื่อไม่บล็อกรูปแบบคำสั่งที่ main session ใช้ประจำ subshell ให้คิดแบบระมัดระวัง คือถือว่าไดเรกทอรีเปลี่ยนต่อไปจนจบคำสั่ง |
+| **W2** | BLK-1 (role `main`) | ให้ role `main` ถูกห้ามเขียน protected path ด้วย tool (`deny_protected_writes`) เพราะขั้นตอนของ repo กำหนดให้ Human เป็นผู้ apply การแก้ protected อยู่แล้ว ไม่ใส่ข้อห้ามอื่นของ `dev-coding-agent` ให้ `main` ทางผ่านของ Human: ตั้ง `SDLC_ALLOW_PROTECTED=1` ใน environment ที่เปิด session (agent ตั้งเองไม่ได้ เพราะเป็น human-only override อยู่แล้ว) หมายเหตุ: `.sdlc/**` เป็น protected glob จึงต้องตรวจว่าการเขียนผ่าน CLI ของ trace ยังใช้ได้ (ตัดสินใน §8 ข้อ 2) |
+| **W3** | MAJ-1 | โหลด package `sdlc_guard` ด้วย loader ของเราที่รับเฉพาะไฟล์ `<name>.py` ใน package และ compile จาก source ทุกครั้ง (ไม่อ่าน bytecode cache, ไม่รับไฟล์ sourceless หรือ extension ที่ชื่อชน) และตั้ง `sys.dont_write_bytecode` ใน entry script ทุกตัว **หลัง** บล็อกแยก path (structure test ของ PLAN-011 ตรวจ 4 statement แรก) |
+| **W4** | §8 ข้อ 3 (บางส่วน) | แคบ allow list เป็นรายชื่อ script ที่ใช้จริง (เช่น `python3 scripts/validate-contracts.py *`) ใน `.claude/settings.json` และ `CLAUDE_PERMISSIONS_ALLOW` ให้ตรงกัน ผลคือ agent ต้องขออนุญาตเมื่อรัน script อื่นใน `scripts/` หรือ `evals/` ส่วน `python3 -m unittest*` คงไว้ เพราะการรัน test เป็นงานหลัก จึงยังรันไฟล์ test ใหม่ที่ agent สร้างได้โดยไม่ถาม (ความเสี่ยงคงเหลือใน §6) |
+| **W5** | MAJ-3 | ให้ launcher `.cmd` ตั้ง `NoDefaultCurrentDirectoryInExePath=1` ก่อนเรียก interpreter **โดยไม่รอผลยืนยัน** และเพิ่ม test บน Windows ที่วางไฟล์ชื่อเดียวกับ interpreter ในไดเรกทอรีปัจจุบัน แล้วคาดว่าไฟล์นั้นไม่ถูกหยิบ เพราะ runner Windows มีเฉพาะ CI สาธารณะ จึงแสดงผลแดงบน baseline ก่อนเปิดเผยไม่ได้ (ตัดสินใน §8 ข้อ 5) ถ้า test ใน CI ไม่ผ่าน ให้เปลี่ยนเป็นเรียกผ่าน path เต็ม แล้วประเมินระดับ MAJ-3 ใหม่ |
+| **W6** | SEC-M4 | เพิ่ม `scripts/*.py` ใน `ci_gate_globs` ของ `dev-coding-agent` (ครอบ validator ทุกตัวและไฟล์ใหม่) ไม่เปลี่ยน pre-commit (ตัดสินใน §8 ข้อ 3) |
+| **W7** | เอกสาร | เพิ่ม `docs/guides/guard-threat-model.md` อธิบายสิ่งที่ guard ป้องกันและไม่ป้องกันตาม §1 โดยไม่มีวิธีทำซ้ำของจุดอ่อนที่ยังเปิด และอัปเดต review record ของ PLAN-011 ตอน closeout |
+
+### 4.1 ไฟล์และผู้ลงมือ
+
+| ไฟล์ | ระดับคุ้มครอง | ผู้ลงมือ |
+| :--- | :--- | :--- |
+| `scripts/sdlc_guard/commands.py`, `guard.py`, `policy.json`, `trace_hooks.py` | protected | Human apply patch |
+| `scripts/sdlc_hook.py`, `scripts/bin/sdlc-hook.cmd`, `.claude/settings.json` | protected | Human apply patch |
+| entry script อื่นใน `scripts/` และ `evals/run_evals.py` (W3 `sys.dont_write_bytecode`) | ci_gate / ไม่ถูกคุ้มครอง | main session |
+| `tests/` (test ใหม่), `tests/fixtures/hook-payloads/` (fixture ใหม่) | test code | main session (ไม่แก้ test เดิมให้อ่อนลง) |
+| `docs/guides/guard-threat-model.md`, แผน, review, digest | ไม่ถูกคุ้มครอง | main session |
+
+## 5. Test-first และเกณฑ์ตรวจรับ
+
+1. Test ใหม่ทุกข้อ **fail บน `e3e2a92`** และผ่านหลังแก้ ยกเว้น test ของ W5 ที่ตรวจได้เฉพาะบน Windows CI หลัง push (บันทึกว่าไม่ได้แสดง baseline แดง)
+2. **W1:** fixture ของ hook ครอบรูปแบบคำสั่ง BLK-1 ทุกแบบในหลักฐานส่วนตัว (ยกเว้นแบบที่เป็นความเสี่ยงคงเหลือใน §6) ทั้ง POSIX, PowerShell และ cmd และกรณีไดเรกทอรีไม่แน่นอน ต้องได้ exit 2 สำหรับ `dev-coding-agent` ส่วนคำสั่งที่ควรผ่านยังผ่าน ทั้งกรณีทั่วไป (`cd tests && python3 -m unittest`) และรูปแบบที่ main session ใช้จริง เช่น `cd "$W" || exit 1`, `git -C "$M" ...` และ redirect ไปยัง `"$S/..."` สำหรับทั้ง role `main` และ `dev-coding-agent` เมื่อปลายทางไม่ใช่ protected path
+3. **W2:** role `main` เขียน protected path ด้วย Edit/Write และด้วยคำสั่ง shell ได้ exit 2 แต่เขียนไฟล์ทั่วไปได้ตามเดิม
+4. **W3:** วาง bytecode cache, ไฟล์ sourceless และไฟล์ชื่อ extension ของ module ใน `sdlc_guard` ในสำเนาชั่วคราว แล้วโค้ดที่วางต้องไม่ถูกรัน และ hook ยังให้ผลตัดสินถูกต้อง (ไม่ใช่บล็อกเพราะโหลดไม่ได้)
+5. **W4:** `sync-adapters.py --check` ผ่าน และ allow list ไม่มี pattern ที่รับ script ใด ๆ ใต้ `scripts/` หรือ `evals/` (pattern ของ unittest คงไว้ตาม §6)
+6. **W5:** test บน Windows CI ให้ผลที่ชัดเจนว่าไฟล์ในไดเรกทอรีปัจจุบันถูกหยิบหรือไม่ ก่อนและหลังแก้
+7. **W6:** `dev-coding-agent` แก้ `scripts/qa_report.py`, `scripts/validate_work_item.py` หรือสร้างไฟล์ใหม่ใน `scripts/` ได้ exit 2
+8. วัดเวลาของ hook (`pretooluse` และ `trace`) ก่อนและหลัง W3 บน CI ทุก OS ไม่ให้ช้าลงเกิน 2 เท่าของ baseline หรือเกิน timeout ของ hook
+9. Test เดิมทั้งชุดผ่าน CI 6 jobs (3 OS × 3.10 / 3.12) และไม่ถูกลดความเข้ม
+10. `code-reviewer-agent` และ `security-audit-agent` ตรวจ commit ในเครื่องก่อน push บันทึก `docs/plans/plan-013-review.md` แบบไม่มีวิธีทำซ้ำของจุดอ่อนที่ยังเปิด
+11. Change digest ใน `docs/handoff/`
+
+## 6. ความเสี่ยงคงเหลือหลัง ALT 1
+
+- guard แบบ static มองไม่เห็นการเขียนที่เกิดในโค้ดที่ agent รัน รวมไฟล์ test ใหม่ที่รันผ่าน unittest ได้โดยไม่ถาม W4 ลดลงแต่ไม่หมด (ทางแก้ระดับ OS คือ ALT 3)
+- การตั้งค่าในเครื่องของ harness บางไฟล์ไม่ถูกคุ้มครอง ให้ประเมินใน W4 (รายละเอียดในหลักฐานส่วนตัว)
+- ขอบเขตของกฎ: Amendment A1 (§10) ขยายกฎให้ครอบคลุม path ใต้ `.worktrees/` และ role ที่ไม่ระบุใน policy ยังต้องตรวจซ้ำโดยผู้รีวิวว่าไม่มีขอบเขตอื่นที่หลุด (เช่น repo ซ้อนที่มี root ของตัวเอง ดู PLAN-012)
+- launcher `sh` หา interpreter จาก `PATH` ผู้ที่ควบคุม `PATH` อยู่นอกขอบเขต
+- รายการในย่อหน้านี้เผยแพร่ได้เฉพาะระดับนี้ ห้ามใส่รูปแบบคำสั่งหรือวิธีทำซ้ำในไฟล์ที่จะ commit
+- Minor ที่เปิดอยู่จาก PLAN-011 (m1, m3–m7, m9, D-1, N-1 ถึง N-4) ให้รวมเฉพาะที่แตะไฟล์เดียวกัน ที่เหลือเป็นงานแยก
+
+## 7. Rollback
+
+Revert change ของ PLAN-013 เป็นชุดเดียว ถ้า W1 หรือ W2 บล็อกงานปกติหลัง apply ให้ Human reverse patch จาก terminal นอก agent ไม่มี data migration
+
+## 8. Gate 2 · สิ่งที่ Human ต้องตัดสิน
+
+| # | เรื่อง | ข้อเสนอ |
+| :--- | :--- | :--- |
+| 1 | ทางเลือก | ALT 1 และเปิดการศึกษา ALT 3 เป็นงานแยก |
+| 2 | W2 ห้าม role `main` เขียน protected path และ W1 fail closed เฉพาะ `dev-coding-agent` | ใช่ ข้อแลก: agent แก้ไฟล์ protected ให้คุณตรง ๆ ไม่ได้อีก ต้องผ่าน patch หรือเปิด session ด้วย `SDLC_ALLOW_PROTECTED=1` เอง |
+| 3 | W6 ขอบเขต SEC-M4 | เฉพาะ guard ของ `dev-coding-agent` ไม่เพิ่มการตรวจใน pre-commit |
+| 4 | W4 แคบ allow list | ใช่ แต่คง `python3 -m unittest*` และรับความเสี่ยงคงเหลือที่เกี่ยวข้อง ข้อแลก: มีคำขออนุญาตเพิ่มขึ้นเมื่อรัน script นอกรายชื่อ |
+| 5 | W5 ทดสอบ MAJ-3 ได้เฉพาะบน Windows CI สาธารณะ | ใส่การแก้ทันทีโดยไม่รอผลยืนยัน และตรวจด้วย CI หลัง push อีกทางคือรัน test อย่างเดียวบน CI ก่อน ซึ่งเปิดเผยประเด็นก่อนแก้ |
+| 6 | วิธี land | PR เดียว หลังรีวิวบน commit ในเครื่องผ่าน (เหมือน PLAN-011) |
+| 7 | ที่เก็บหลักฐานและรายงาน security ฉบับเต็ม | ชั่วคราวเก็บที่ `.sdlc/security/` ของ checkout หลัก (gitignore แล้ว) คุณเลือกย้ายไปที่อื่นนอก repository ได้ |
+| 8 | ผู้รีวิว | อนุญาตให้ใช้ subagent `security-audit-agent` และ `code-reviewer-agent` |
+
+- **Approver:** Human Maintainer
+- **Decision:** อนุมัติตามข้อเสนอทั้ง 8 ข้อ (ALT 1, W1 เฉพาะ `dev-coding-agent`, W2, W4 คง unittest, W5 แก้ทันที, W6 เฉพาะ guard, land PR เดียวหลังรีวิวในเครื่อง, หลักฐานที่ `.sdlc/security/`, ใช้ subagent ตรวจ)
+- **Timestamp / Evidence:** 2026-12-04 20:35:32 +07 (เวลาที่บันทึก) · ข้อความในแชต "อนุมัติ PLAN-013" ตอบข้อเสนอ 8 ข้อใน §8
+
+## 9. บันทึกการ Implement (2026-12-04 20:42:00 +07)
+
+- **Test-first:** `tests/test_guard_hardening.py` (24 test) และ test ที่เข้มขึ้นใน `tests/test_import_isolation.py` fail บน `e3e2a92` (47 กรณีย่อย) ยกเว้นกรณีควบคุมที่ควรผ่านตั้งแต่ต้น
+- **ไฟล์ไม่ protected:** แก้ใน worktree แล้ว (entry script 10 ไฟล์: บล็อก `sys.dont_write_bytecode` และ loader จาก source ของ `sync-adapters.py`)
+- **ไฟล์ protected:** เตรียมเป็น patch เก็บที่ `.sdlc/security/plan-013/protected.patch` (SHA-256 `8c1adff371eeb70d6890810bd43d30432066bff2085a917847081404f57e29f8`) พร้อมสคริปต์ที่สร้าง รอ Human apply ไฟล์: `commands.py`, `guard.py`, `paths.py`, `policy.json`, `trace_hooks.py`, `sdlc_hook.py`, `sdlc-hook.cmd`, `.claude/settings.json` (สร้างจาก `sync-adapters.py --sync`)
+- **การเปลี่ยน test oracle เดิม (ผลที่ตามมาของ W2 ควรแจ้งให้ชัด):** fixture `main-edit-constitution-allowed.json` ระบุว่า role `main` แก้ constitution ได้ (`expect_exit: 0`) ขัดกับ W2 จึงเปลี่ยนชื่อเป็น `main-edit-constitution-denied.json` และ `expect_exit: 2` พร้อมเพิ่ม fixture `main-edit-constitution-human-override-allowed.json` (ตั้ง `SDLC_ALLOW_PROTECTED=1` แล้วผ่าน) การเปลี่ยนนี้เข้มขึ้น ไม่ใช่ลดความเข้ม แต่เป็นการแก้ expectation ของ test เดิม ผู้รีวิวต้องยืนยัน
+- **ตรวจบนสำเนาที่ apply ทั้งหมด (macOS):** unit test 283 ตัวผ่าน (ข้าม 4) บน Python 3.14 และ 3.11, contract eval 10/10, adapter sync, context budget และ contracts ผ่าน
+- **เวลา hook (§5 ข้อ 8, macOS, median 25 รอบ):** `pretooluse` 52 → 60 ms, `trace` 50 → 58 ms (ไม่เกิน 2 เท่า) ยังไม่ได้วัดบน Windows
+- **W5:** มี test คงที่ (`TestLauncherCmd`) และ test พฤติกรรมเฉพาะ Windows (`TestLauncherCmdBehaviour` วางไฟล์ชื่อเดียวกับ interpreter แล้วคาดว่าไม่ถูกรัน) **ยังไม่ได้รันบน Windows จริง** จะยืนยันเมื่อ CI รัน ถ้าไม่ผ่านให้เปลี่ยนวิธีของ launcher ตาม §4 W5
+- **W4 ปรับระหว่าง implement:** pattern เป็นแบบตรงตัวหรือตามด้วยช่องว่างและ argument (`Bash(<py> <script>)` และ `Bash(<py> <script> *)`) เพราะ prefix แบบไม่เว้นวรรคจับไฟล์ชื่อยาวกว่าได้ มี test บังคับรูปแบบ
+- **ข้อค้นพบเพิ่ม 2 ข้อ:** แก้ใน Amendment A1 (§10) หลัง Human อนุมัติ
+- **ยังไม่ได้ทำ:** commit, รีวิวอิสระ, CI, Windows / Linux / Python 3.10 และ 3.12
+
+## 10. Amendment A1 · ขอบเขตของกฎ (path ใต้ worktree และ role ที่ไม่อยู่ใน policy)
+
+- **ที่มา:** พบระหว่าง implement §9 (หลักฐานละเอียดในหลักฐานส่วนตัว)
+- **Approver / Evidence:** Human Maintainer · 2026-12-04 20:50:40 +07 (เวลาที่บันทึก) · ข้อความในแชต "แก้เลย ยืนยัน fixture" ตอบทางเลือก "แก้เลย" ของข้อค้นพบเพิ่ม 2 ข้อ และยืนยันการเปลี่ยน fixture `main-edit-constitution-allowed.json` เป็น `...-denied.json` (expect exit 2) พร้อม fixture ที่ตั้ง `SDLC_ALLOW_PROTECTED=1`
+- **A1.1:** path ที่อยู่ใต้ `.worktrees/<ชื่อ>/` ของ root ที่ติดตั้ง hook ให้เทียบ glob เหมือนอยู่ที่ root ของ worktree นั้น (แก้ใน `paths.to_repo_relative`)
+- **A1.2:** role ที่ไม่ระบุใน `roles` ของ `policy.json` ใช้กฎของ role ใน `default_role` (ค่า `main`) (แก้ใน `guard.decide` และ `policy.json`)
+- **Test:** เพิ่มใน `tests/test_guard_hardening.py` ก่อนแก้ ต้อง fail บนโค้ดก่อน A1
+- **ผลข้างเคียงที่คาดไว้:** `dev-coding-agent` ที่ทำงานใน worktree จะถูกบล็อกจาก test ที่ commit แล้วและไฟล์ CI gate ของ worktree เช่นเดียวกับที่ root ซึ่งเป็นเจตนาของกฎเดิม และ role อื่นที่ไม่ใช่ `main` จะถูกห้ามเขียน protected path ด้วย tool เช่นกัน (Human ข้ามได้ด้วย `SDLC_ALLOW_PROTECTED=1` ตอนเปิด session)

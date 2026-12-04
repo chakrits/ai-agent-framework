@@ -8,6 +8,7 @@ import sys
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.realpath(p or os.curdir)) != os.path.normcase(_HERE)]
+sys.dont_write_bytecode = True
 
 import argparse
 import re

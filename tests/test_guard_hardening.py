@@ -30,11 +30,12 @@ def decide(command: str, role: str | None = None, *, tool: str = "Bash", windows
     return guard.decide(guard.parse_event(payload), POLICY, env or {}, repo, windows, lambda _rel: False)
 
 
-def decide_write(path: str, role: str | None = None, env: dict | None = None):
+def decide_write(path: str, role: str | None = None, env: dict | None = None, worktree_tracked: set | None = None):
     payload = {"tool_name": "Write", "cwd": "/r", "tool_input": {"file_path": path, "content": "x"}}
     if role:
         payload["agent_type"] = role
-    return guard.decide(guard.parse_event(payload), POLICY, env or {}, "/r", False, lambda _rel: False)
+    in_worktree = (lambda _name: lambda rel: rel in (worktree_tracked or set())) if worktree_tracked is not None else None
+    return guard.decide(guard.parse_event(payload), POLICY, env or {}, "/r", False, lambda _rel: False, in_worktree)
 
 
 class TestDirectoryTracking(unittest.TestCase):
@@ -64,6 +65,29 @@ class TestDirectoryTracking(unittest.TestCase):
         for command in self.BLOCKED_POSIX:
             with self.subTest(command=command):
                 self.assertFalse(decide(command, DEV).allowed)
+
+    DECOYS = (
+        "cd no-such-dir; echo x > scripts/sdlc_guard/n.py",
+        "cd no-such-dir || echo x > scripts/sdlc_guard/n.py",
+        "(cd tests); echo x > docs/contracts/n.json",
+        "cd tests | cat; echo x > scripts/qa_report.py",
+        "cd tests & echo x > .github/workflows/n.yml",
+        "cd tests && true; echo x > scripts/sdlc_guard/n.py",
+    )
+
+    def test_a_directory_change_that_may_not_happen_never_hides_the_original_path(self) -> None:
+        for command in self.DECOYS:
+            with self.subTest(command=command):
+                self.assertFalse(decide(command, DEV).allowed)
+        for command in self.DECOYS:
+            if "qa_report" in command or "workflows" in command:
+                continue  # ci_gate rules are specific to the dev agent
+            with self.subTest(command=command, role="main"):
+                self.assertFalse(decide(command, None).allowed)
+
+    def test_block_message_tells_how_to_proceed(self) -> None:
+        result = decide('cd "$W" && echo x > out.txt', DEV)
+        self.assertIn("repository root", result.reason)
 
     def test_dev_agent_keeps_legitimate_directory_changes(self) -> None:
         for command in self.ALLOWED_POSIX:
@@ -133,6 +157,11 @@ class TestRuleScope(unittest.TestCase):
         self.assertTrue(decide_write(wt + "docs/plans/plan-999.md").allowed)
         self.assertFalse(decide_write(wt + "scripts/qa_report.py", DEV).allowed)
 
+    def test_committed_tests_of_a_worktree_are_protected_by_that_worktrees_index(self) -> None:
+        tracked = {"tests/test_only_on_this_branch.py"}
+        self.assertFalse(decide_write("/r/.worktrees/X/tests/test_only_on_this_branch.py", DEV, worktree_tracked=tracked).allowed)
+        self.assertTrue(decide_write("/r/.worktrees/X/tests/test_brand_new.py", DEV, worktree_tracked=tracked).allowed)
+
     def test_relative_commands_inside_a_worktree_are_judged_there(self) -> None:
         payload = {"tool_name": "Bash", "cwd": "/r/.worktrees/X", "agent_type": DEV, "tool_input": {"command": "echo x > scripts/sdlc_guard/n.py"}}
         result = guard.decide(guard.parse_event(payload), POLICY, {}, "/r", False, lambda _rel: False)
@@ -149,7 +178,7 @@ class TestRuleScope(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role).allowed)
                 self.assertTrue(decide_write("docs/plans/plan-999.md", role).allowed)
-                self.assertTrue(decide_write("scripts/sdlc_guard/guard.py", role, env={"SDLC_ALLOW_PROTECTED": "1"}).allowed)
+                self.assertTrue(decide_write("scripts/sdlc_guard/guard.py", role, env={"SDLC_ALLOW_PROTECTED_TOOLS": "1"}).allowed)
 
 
 class TestRoleRules(unittest.TestCase):
@@ -160,6 +189,12 @@ class TestRoleRules(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(decide_write(path).allowed)
 
+    def test_main_session_cannot_write_trace_configuration_with_tools(self) -> None:
+        for role in (None, "general-purpose"):
+            for path in (".sdlc/trace.json", ".sdlc/traces/x.jsonl", ".sdlc/state/x.json"):
+                with self.subTest(role=role or "main", path=path):
+                    self.assertFalse(decide_write(path, role).allowed)
+
     def test_main_session_keeps_normal_writes_and_local_state(self) -> None:
         for path in ("docs/plans/plan-999.md", "tests/test_new.py", "work/INT-099/spec.md", ".sdlc/security/note.md"):
             with self.subTest(path=path):
@@ -167,9 +202,15 @@ class TestRoleRules(unittest.TestCase):
                 self.assertTrue(result.allowed, result.reason)
 
     def test_human_override_reaches_main_session_but_never_the_dev_agent(self) -> None:
-        env = {"SDLC_ALLOW_PROTECTED": "1"}
+        env = {"SDLC_ALLOW_PROTECTED_TOOLS": "1"}
         self.assertTrue(decide_write("scripts/sdlc_guard/guard.py", env=env).allowed)
         self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", DEV, env=env).allowed)
+
+    def test_the_commit_override_does_not_open_tool_writes_and_agents_cannot_set_the_tool_override(self) -> None:
+        self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", env={"SDLC_ALLOW_PROTECTED": "1"}).allowed)
+        for role in (None, DEV):
+            with self.subTest(role=role or "main"):
+                self.assertFalse(decide("SDLC_ALLOW_PROTECTED_TOOLS=1 true", role).allowed)
 
     def test_ci_gate_scripts_are_closed_to_the_dev_agent(self) -> None:
         for path in ("scripts/qa_report.py", "scripts/validate_work_item.py", "scripts/validate-contracts.py", "scripts/new_helper.py"):
@@ -187,7 +228,7 @@ class TestAllowList(unittest.TestCase):
                 self.assertFalse(entry.endswith("scripts/*)") or entry.endswith("evals/*)"), entry)
 
     def test_script_entries_are_exact_or_take_arguments_after_a_space(self) -> None:
-        pattern = re.compile(r"^Bash\((python3|python|py -3) ((?:scripts|evals)/[A-Za-z0-9_.-]+\.py)( \*)?\)$")
+        pattern = re.compile(r"^Bash\((python3|python|py -3) ((?:scripts|evals)/[A-Za-z0-9_.-]+\.py(?: --mode contract)?)( \*)?\)$")
         seen = set()
         for entry in trace_hooks.CLAUDE_PERMISSIONS_ALLOW:
             if "scripts/" in entry.replace("scripts/bin/sdlc-hook", "") or "evals/" in entry:
@@ -196,6 +237,7 @@ class TestAllowList(unittest.TestCase):
                     self.assertIsNotNone(match, entry)
                     seen.add(match.group(2))
         self.assertEqual(seen, set(trace_hooks._ALLOWED_SCRIPTS))
+        self.assertFalse(any("run_evals.py *" in e or e.endswith("run_evals.py)") for e in trace_hooks.CLAUDE_PERMISSIONS_ALLOW))
 
     def test_named_scripts_and_unittest_stay_allowed(self) -> None:
         allowed = " ".join(trace_hooks.CLAUDE_PERMISSIONS_ALLOW)
@@ -288,6 +330,18 @@ class TestInstalledCopy(unittest.TestCase):
         finally:
             target.write_bytes(original)
             shutil.rmtree(target.parent / "__pycache__", ignore_errors=True)
+
+    def test_guard_package_ignores_a_package_directory_named_like_a_module(self) -> None:
+        planted = self.repo / "scripts" / "sdlc_guard" / "redact"
+        planted.mkdir()
+        (planted / "__init__.py").write_text(f'import sys\nsys.stderr.write("{MARKER}\\n")\n', encoding="utf-8")
+        try:
+            result = self.hook("git push --force")
+            self.assertNotIn(MARKER, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("Force push", result.stderr)
+        finally:
+            shutil.rmtree(planted, ignore_errors=True)
 
     def test_entry_scripts_do_not_write_bytecode(self) -> None:
         self.hook("git status")

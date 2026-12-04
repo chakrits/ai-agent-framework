@@ -27,10 +27,13 @@ class _SourceOnlyFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         if fullname != self._name and not fullname.startswith(self._name + "."):
             return None
         base = os.path.join(self._dir, *fullname.split(".")[1:])
-        init = os.path.join(base, "__init__.py")
-        if os.path.isfile(init):
-            return importlib.util.spec_from_file_location(fullname, init, loader=self, submodule_search_locations=[base])
-        if os.path.isfile(base + ".py"):
+        if fullname == self._name:
+            init = os.path.join(base, "__init__.py")
+            if os.path.isfile(init):
+                return importlib.util.spec_from_file_location(fullname, init, loader=self, submodule_search_locations=[base])
+            return None
+        # Submodules are plain <name>.py files only: no package directories, no source-less or extension files.
+        if fullname.count(".") == 1 and os.path.isfile(base + ".py"):
             return importlib.util.spec_from_file_location(fullname, base + ".py", loader=self)
         return None
 

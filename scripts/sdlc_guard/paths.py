@@ -79,6 +79,17 @@ def join(base: str, rel: str, *, windows_host: bool) -> str:
 
 
 _WORKTREE_RE = re.compile(r"^\.worktrees/[^/]+/(.+)$", re.IGNORECASE)
+_WORKTREE_NAME_RE = re.compile(r"^\.worktrees/([^/]+)/", re.IGNORECASE)
+
+
+def worktree_name(path: str, *, repo_root: str, windows_host: bool) -> str | None:
+    """Name of the ``.worktrees/<name>`` directory an absolute path lies in, if any."""
+    canon = canonical(path, windows_host=windows_host)
+    root = canonical(repo_root, windows_host=windows_host).rstrip("/")
+    if canon.casefold().startswith(root.casefold() + "/"):
+        match = _WORKTREE_NAME_RE.match(canon[len(root) + 1 :])
+        return match.group(1) if match else None
+    return None
 
 
 def to_repo_relative(

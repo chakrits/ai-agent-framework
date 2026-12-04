@@ -24,8 +24,8 @@
   "roles": {
     "main": {
       "deny_protected_writes": true,
-      "protected_writes_except": [".sdlc/**"],
-      "human_override_env": "SDLC_ALLOW_PROTECTED"
+      "protected_writes_except": [".sdlc/security/**"],
+      "human_override_env": "SDLC_ALLOW_PROTECTED_TOOLS"
     },
     "dev-coding-agent": {
       "deny_protected_writes": true,

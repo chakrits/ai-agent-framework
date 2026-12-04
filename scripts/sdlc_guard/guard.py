@@ -115,6 +115,7 @@ def decide(
     repo_root: str,
     windows_host: bool,
     is_tracked: Callable[[str], bool],
+    tracked_in_worktree: Callable[[str], Callable[[str], bool]] | None = None,
 ) -> Decision:
     role = resolve_role(event, env)
     roles: Mapping[str, Any] = policy.get("roles", {})
@@ -122,6 +123,17 @@ def decide(
     role_rules: Mapping[str, Any] = roles.get(role) or roles.get(policy.get("default_role", "main"), {})
     cwd = event.cwd or repo_root
     reasons: list[str] = []
+    worktree_checks: dict[str, Callable[[str], bool]] = {}
+
+    def tracked_for(abs_path: str) -> Callable[[str], bool]:
+        """Committed-test check against the index of the worktree the path is in (the root's index otherwise)."""
+        name = paths.worktree_name(abs_path, repo_root=repo_root, windows_host=windows_host)
+        if not name:
+            return is_tracked
+        if name not in worktree_checks:
+            factory = tracked_in_worktree or (lambda n: git_is_tracked(os.path.join(repo_root, ".worktrees", n)))
+            worktree_checks[name] = factory(name)
+        return worktree_checks[name]
 
     def check_path(raw_path: str, write: bool, _depth: int = 0) -> None:
         rel, abs_path = paths.to_repo_relative(raw_path, repo_root=repo_root, cwd=cwd, windows_host=windows_host)
@@ -147,7 +159,7 @@ def decide(
                 reasons.append(f"Test oracle integrity rule forbids {role} from altering QA test specs: {rel}")
             mode = role_rules.get("test_code_mode", "off")
             if paths.matches(rel, role_rules.get("test_code_globs", [])) and (
-                mode == "all" or (mode == "tracked" and is_tracked(rel))
+                mode == "all" or (mode == "tracked" and tracked_for(abs_path)(rel))
             ):
                 reasons.append(
                     f"Test oracle integrity rule forbids {role} from editing committed tests: {rel} "
@@ -178,6 +190,7 @@ def decide(
             reasons.append(
                 f"{role} cannot write relative paths after a directory change the guard cannot resolve: "
                 + ", ".join(sorted(facts.unresolved_writes))
+                + " (run from the repository root, or write to a path that does not depend on a changed directory)"
             )
 
     reasons = list(dict.fromkeys(reasons))

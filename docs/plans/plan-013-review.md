@@ -1,0 +1,181 @@
+---
+review_id: REV-013
+pr_ref: none (local branch fix/PLAN-013-guard-hardening, not pushed) — reviewed commit 66c8a0fd43bfd1965c0747740d24b7bfcf958772, base e3e2a92
+spec_ref: PLAN-013
+verdict: blocked_security
+---
+
+# Code & Security Review Report
+
+> **สถานะ: รอบที่ 1 บน `66c8a0f`** (base `e3e2a92`, v0.3.3) ยัง **ไม่ push จึงไม่มี PR และไม่มี CI run** ผลทั้งหมดมาจากการรันในสำเนาชั่วคราวบน macOS เท่านั้น commit ที่แก้แล้วจะถูกรีวิวซ้ำเป็น **รอบใหม่** (ไม่ใช่การแก้บันทึกนี้ย้อนหลัง)
+>
+> | ส่วน | ผลที่ `66c8a0f` |
+> | :--- | :--- |
+> | Code review (`code-reviewer-agent`) | `changes_requested`: Blocker 0 / Major 4 / Minor 8 (ผู้ตรวจนี้ยังไม่พบ B1 ในรอบแรก แล้วยืนยันภายหลัง ดูหัวข้อผล security) |
+> | Security audit (`security-audit-agent`) | `blocked_security`: Blocker 1 (High, regression ของ W1) / Major 5 / Minor 7 |
+> | **Verdict รวม (รอบที่ 1)** | **`blocked_security`** |
+>
+> **เหตุผล:** ตามกฎ review gate Blocker หรือ High ที่ยังเปิดอยู่ต้อง block ผู้ตรวจนี้ **ยืนยันซ้ำเองแล้วว่า B1 เป็นจริง** (ดูส่วน Security) และถือว่าเป็น Blocker การแก้และ test ของ B1 ต้องเสร็จก่อน push ไม่มีการลดความเข้มของ test oracle เดิม ทดสอบ 283 ตัวผ่านบน Python 3.14 และ 3.11 ข้อ Major ที่เหลือเป็นช่องว่างระหว่างสิ่งที่แผนและเอกสารอ้างกับพฤติกรรมจริง รายละเอียดเชิงโจมตีเก็บนอก repository
+
+## Review Scope & Traceability Check
+- **Intent / Spec:** N/A (Framework Change · security fix) / [plan-013-guard-hardening.md](plan-013-guard-hardening.md) §4, §5, §8, §9 และ Amendment A1 (§10)
+- **Diff Summary (`e3e2a92...66c8a0f`):** 25 ไฟล์ +798 / -35: protected 8 ไฟล์ (`commands.py`, `guard.py`, `paths.py`, `policy.json`, `trace_hooks.py`, `sdlc_hook.py`, `sdlc-hook.cmd`, `.claude/settings.json`), entry script 10 ไฟล์ (บล็อก `sys.dont_write_bytecode` และ loader ใน `sync-adapters.py`), test ใหม่ 1 ไฟล์ (24 test), fixture 2 ไฟล์ (1 เปลี่ยนชื่อ + 1 ใหม่), test เดิม 1 ไฟล์ (+1 บรรทัด), เอกสาร 3 ไฟล์ (แผน, digest, threat model)
+- **ลำดับการรีวิว:** อ่าน diff และแผนก่อน เปิด digest หลังสุด ข้อความใน digest ที่ diff ไม่รองรับ: ไม่พบข้อที่ขัดกันตรง ๆ ยกเว้นตัวเลขใน m5
+- **Base ปัจจุบัน:** `origin/main` ขยับเป็น `fc5a80b` (เปลี่ยน `ROADMAP.md`, `plan-011-import-isolation.md`, `plan-011-review.md` เท่านั้น ไม่ซ้อนกับ change นี้) **ทดลอง merge ในสำเนาชั่วคราวสะอาด ไม่มี conflict** unit test และ `sync-adapters.py --check` หลัง merge ผ่านทั้ง 3.14 และ 3.11 ไม่ต้อง rebase เพื่อความถูกต้อง
+- **ยังไม่ push:** ไม่มี CI run, ไม่มี Windows/Linux, ไม่มี Python 3.10/3.12
+
+## Spec Compliance & Architectural Drift
+
+| ข้อ | ผล | หมายเหตุ |
+| :--- | :--- | :--- |
+| W1 ติดตามไดเรกทอรี (POSIX, PowerShell, cmd, `git -C`, subshell) | **ตรงบางส่วน** | กรณีใน test และกรณีที่แผนระบุผ่านครบ แต่ยังมีรูปแบบคำสั่งธรรมดาที่ไม่ถูกติดตาม (M1) |
+| W1 fail closed เฉพาะ `dev-coding-agent` | ตรง | `main` ผ่านตามเดิม ตรวจด้วย probe: รูปแบบที่ main session ใช้จริงใน §5 ข้อ 2 ผ่านทั้งสอง role |
+| W2 role `main` ห้ามเขียน protected ด้วย tool, Human ผ่านด้วย `SDLC_ALLOW_PROTECTED=1`, `.sdlc/**` ใช้ได้ | ตรงสำหรับ Edit/Write | การเขียนด้วยคำสั่ง shell ตรงบางส่วน (M2) |
+| W3 loader จาก source และ `dont_write_bytecode` | **ตรงบางส่วน** | ไม่โหลด bytecode / sourceless / extension ตามที่ test ตรวจ แต่ขอบเขตของ loader กว้างกว่าที่แผนระบุ (M4) entry script อื่นเรียก `sdlc_hook.py` จาก source (ตรวจแล้ว) จึงครอบคลุม |
+| W4 allow list ระบุชื่อ | ตรง | `.claude/settings.json` ตรงกับ `trace_hooks.py` (test + `sync-adapters.py --check`) pattern ของ `unittest` คงไว้ตาม §8 ข้อ 4 แต่ดู m3 |
+| W5 launcher `.cmd` | ตรงโดยการตรวจไฟล์ | ตรวจได้เฉพาะบน Windows CI (ดูส่วนด้านล่าง) |
+| W6 `scripts/*.py` ใน `ci_gate_globs` | ตรง | `dev-coding-agent` ถูก block ทั้ง validator เดิม, `qa_report.py` และไฟล์ใหม่ |
+| W7 เอกสาร | ตรงบางส่วน | threat model ใหม่มี แต่มีข้อความที่กว้างกว่าพฤติกรรมจริง (m6); การอัปเดต review record ของ PLAN-011 ตอน closeout ยังไม่ทำ (คาดไว้ตามแผน) |
+| A1.1 path ใต้ `.worktrees/<ชื่อ>/` | **ตรงบางส่วน** | glob ถูกเทียบถูก แต่ผลข้างเคียงที่แผน §10 บอกเรื่อง test ที่ commit แล้วไม่เป็นจริงทุกกรณี (M3) |
+| A1.2 role ที่ไม่ระบุใช้ `default_role` | ตรง | ครอบ `roles.get(role)` ที่เป็นค่าว่างด้วย |
+| §5 ข้อ 1 test-first | ตรง (ตัวเลขต่างจากที่บันทึก) | ดู m5 |
+| §5 ข้อ 8 เวลา hook | ยืนยันไม่ได้ | ผู้ implement วัดบน macOS เท่านั้น ผู้ตรวจไม่ได้วัดซ้ำ ยังไม่มีผลบน CI ทุก OS |
+| §5 ข้อ 9 CI 6 jobs | **ยังไม่มีหลักฐาน** | รอหลัง push |
+| §8 / §10 หลักฐานการอนุมัติ | บันทึกในแผนแล้ว | ผู้ตรวจยืนยันข้อความแชตต้นฉบับไม่ได้ |
+
+## Verification Evidence (Tests & Linters)
+
+รันเองบน clone ชั่วคราวของ `66c8a0f`, `SDLC_TRACE_DIR` ชั่วคราว, macOS, 2026-12-04 (Asia/Bangkok), **ไม่ใช่ CI**
+
+| Command | 3.14.10 | 3.11.18 |
+| :--- | :--- | :--- |
+| `python -m unittest discover -s tests` | 283 run: 279 pass, 0 fail, 4 skip | 283 run: 279 pass, 0 fail, 4 skip |
+| `scripts/sync-adapters.py --check` | PASSED | PASSED |
+| `scripts/validate-context-budget.py` | PASSED | PASSED |
+| `scripts/validate-contracts.py --check-defaults` | PASSED | PASSED |
+| `evals/run_evals.py --mode contract` | PASSED 10/10 | PASSED 10/10 |
+| `scripts/validate_work_item.py --digest-file <digest>` | PASSED (3.14) | ไม่ได้รัน |
+| ทดลอง merge กับ `fc5a80b`: unit test + `sync-adapters.py --check` | ผ่าน (skip 4) | ผ่าน (skip 4) |
+| `git diff --check` | สะอาด | - |
+| test ใหม่ + `test_import_isolation` บน `e3e2a92` (โค้ดเดิม) | 30 run: failures 66, errors 2 (ระดับ subTest) | ไม่ได้รัน |
+
+**Skip 4 ข้อ:** launcher `.cmd` เฉพาะ Windows (2 ข้อใน `test_guard_payloads`, 1 ข้อใน `test_guard_hardening`) และ endpoint ของ FastAPI ที่ไม่มี dependency (1 ข้อ) ข้อที่ skip ไม่ใช่การลด assertion เดิม
+
+### Mutation (ถอยกลับทีละจุดในสำเนา แล้วรัน test ทั้งชุด)
+
+| จุดที่ถอยกลับ | ผล |
+| :--- | :--- |
+| W1 การติดตาม `cd` ทั้งหมด | fail 20 |
+| W1 `git -C` | fail (1 test) |
+| W1 กฎ fail closed ใน `guard.py` | fail 4 |
+| W1 ตัดวงเล็บ subshell | fail (1 test) |
+| **W1 การรีเซ็ตหลัง `popd`** | **ไม่มี test fail (ไม่ถูกจับ)** ดู m2 |
+| W2 ลบ role `main` ใน policy | fail 15 (รวม fixture) |
+| W2 ข้อยกเว้น `.sdlc/**` | fail 1 |
+| W2 human override | fail 7 |
+| A1.1 map path ใต้ worktree | fail 9 |
+| A1.2 `default_role` | fail 5 |
+| W3 กลับไปใช้ loader เดิมใน `sdlc_hook.py` | fail 1 (`test_guard_package_is_compiled_from_source_not_cache`) |
+| W3 ลบ `dont_write_bytecode` ใน `sdlc_hook.py`, `doctor.py`, `sync-adapters.py` (แยกครั้งละไฟล์) | fail ทั้ง 3 (structure test) |
+| **W3 กลับไปใช้ loader เดิมใน `sync-adapters.py`** | **ไม่มี test fail (ไม่ถูกจับ)** ดู m2 |
+| W4 เติม wildcard กลับ | fail 9 |
+| W4 pattern ไม่เว้นวรรค | fail 31 |
+| W5 ลบบรรทัดใน `.cmd` | fail 1 (test คงที่) |
+| W6 ถอด `scripts/*.py` | fail 4 |
+
+สรุป: test ใหม่จับการถอยกลับของ W1, W2, W3 (ฝั่ง hook), W4, W5 (เชิงคงที่), W6 และ A1 ได้ ยกเว้น 2 จุดใน m2
+
+## Test Oracle Integrity Check
+- [x] **ไม่พบการลดความเข้มของ test oracle เดิม** ไฟล์ test เดิมที่เปลี่ยนมีไฟล์เดียวคือ `tests/test_import_isolation.py` เพิ่ม assertion 1 บรรทัด (ต้องมี `sys.dont_write_bytecode = True` หลังบล็อกแยก path) ไม่ลบหรือแก้ assertion เดิม
+- [x] **Fixture ที่เปลี่ยน (ยืนยันตามบันทึกใน §10):** `main-edit-constitution-allowed.json` เปลี่ยนชื่อเป็น `main-edit-constitution-denied.json` ต่างกันบรรทัดเดียวคือ `expect_exit` 0 เป็น 2 (payload, env, tracked, repo_root ไม่เปลี่ยน) เป็นการเข้มขึ้นตรงกับ W2 และมี fixture ใหม่ `...-human-override-allowed.json` (ตั้ง `SDLC_ALLOW_PROTECTED=1`, `expect_exit: 0`) ไม่มีการอ้างชื่อไฟล์เดิมจากที่อื่นใน repository ไม่มี fixture อื่นเปลี่ยน
+- [x] Test ใหม่ทั้งหมดอยู่ในไฟล์ใหม่ ไม่มีการแก้ `tests/` อื่น
+- หมายเหตุคุณภาพ: ดู m1 (assertion ที่เงื่อนไขซับซ้อนและครอบไม่ครบ) และ m2 (จุดที่ mutation ไม่ถูกจับ)
+
+## Security & OWASP Findings
+
+### ผล security audit รอบที่ 1 (`security-audit-agent`, `66c8a0f`): `blocked_security`
+รายงานเต็มเก็บนอก repository (ไม่คัดลอกรายละเอียดมาที่นี่) สรุประดับที่เผยแพร่ได้:
+
+| ข้อของ security audit | ระดับ | ผู้ตรวจนี้ยืนยันเอง | ความสัมพันธ์กับข้อของผู้ตรวจนี้ |
+| :--- | :--- | :--- | :--- |
+| B1 | **Blocker (High)** | **ยืนยัน (ผลตัดสินของ hook ต่อสำเนา base เทียบกับ commit ที่ตรวจ และอ่านโค้ด)** การติดตามไดเรกทอรีทำให้ `dev-coding-agent` ผ่านบางคำสั่งที่ base เคยบล็อก เป็น regression ที่ผู้ตรวจนี้ **พลาดในรอบแรก** เพราะ test และ probe ของผู้ตรวจนี้เทียบเฉพาะกรณีที่ `cd` มีผลจริง ไม่ได้เทียบกับ base ในกรณีที่ไม่มีผล | ใหม่ (เพิ่มเป็น B1 ของบันทึกนี้) |
+| M1, M2 | Major | ยืนยันบางส่วน (รูปแบบที่ parser ไม่รู้จัก) | ตรงกับ M1, M2 ของผู้ตรวจนี้ |
+| M3 | Major | ยืนยันที่ระดับผลตัดสิน: ข้อยกเว้นของ `main` ครอบทั้ง `.sdlc/**` ซึ่งกว้างกว่าที่เจตนา (ข้อมูลภายในและ trace) ไม่ได้ประเมินผลกระทบเชิงโจมตี | ใหม่ (S-M3) |
+| M4 | Major | ยืนยัน (ตรงกับ M3 ของผู้ตรวจนี้ รวมทิศกลับของ worktree ตามรายงานนั้น ซึ่งผู้ตรวจนี้ไม่ได้ทดสอบ) | ตรงกับ M3 |
+| M5 | Major | **ยืนยันจากโค้ด:** pre-commit อ่านตัวแปร override ตัวเดียวกัน จึงถ้าตั้งระดับ session ด่าน pre-commit ก็ผ่อนตามไปด้วย ซึ่งกว้างกว่าที่แผนและคู่มือบอก | ขยายจาก m6(ก) |
+| m1–m7 | Minor | ไม่ได้ตรวจทุกข้อซ้ำ | รับตามรายงาน |
+
+สถานะรายข้อตามผล security audit: BLK-1 ปิดบางส่วนและมี regression; MAJ-1 ปิดบนสำเนา; MAJ-3 แก้แล้ว รอ Windows CI; allow list ปิดบางส่วน; SEC-M4 ปิดในขอบเขตที่อนุมัติ; A1 ส่วน worktree ปิดบางส่วน; A1 ส่วน role ปิด ไฟล์สาธารณะไม่พบ recipe แต่แผน §4 W1 ละเอียดเกินไปเรื่องพฤติกรรมของ role `main` และคู่มือกล่าวเกินจริง ต้องแก้ก่อน push
+
+**B1 (Blocker, ผู้ตรวจนี้ยืนยัน):** ตัวติดตามไดเรกทอรีแทนที่การตีความ path เดิมด้วย path ที่คำนวณหลัง `cd` โดยไม่พิจารณาว่า `cd` นั้นมีผลต่อคำสั่งถัดไปจริงหรือไม่ (ล้มเหลว, อยู่ใน subshell, pipeline, background, ถูกตัดด้วยตัวเชื่อมแบบมีเงื่อนไข) ผล: การเขียนที่ base เคยบล็อกสำหรับ `dev-coding-agent` กลับผ่าน นี่ขัดกับเจตนา "ปิดช่อง" ของ W1 และเป็นการลดการคุ้มครองเดิม ต้องแก้ให้ตีความแบบ "เพิ่ม" (ตรวจทั้งสองความเป็นไปได้: ไดเรกทอรีเดิมและไดเรกทอรีใหม่) พร้อม test ที่เทียบกับ base ทุกกรณีที่ `cd` อาจไม่มีผล
+
+ส่วนที่ผู้ตรวจนี้ตรวจเอง (code review) ต่อไปนี้ยังคงอยู่:
+
+- [x] ไม่พบ secret หรือ PII ในส่วนที่เปลี่ยน
+- [x] ไม่พบ SQL / command injection ใหม่ในโค้ดของ guard (ไม่มีการรันคำสั่งจากข้อมูลที่วิเคราะห์) loader ใหม่ใช้ `exec(compile(...))` กับไฟล์ใน package ของ framework เอง ซึ่งอยู่ใน trust boundary เดิม
+- [ ] AuthZ/ขอบเขตการคุ้มครอง: ยังมีช่องที่ guard ไม่เห็นหรือขอบเขตกว้างไม่ถึงที่อ้าง (M1–M4) และความเสี่ยงคงเหลือตาม §6 ของแผน
+- ผลกระทบต่อการใช้งานที่ตรวจเพิ่มด้วย probe:
+  - `dev-coding-agent` ที่ใช้ `cd` ไปยังตัวแปรแล้วเขียนไฟล์สัมพัทธ์จะถูก block (ตั้งใจตาม §4 W1 เป็น false positive ในเชิงใช้งาน ไม่ใช่ความผิดพลาด)
+  - role `main` ยังรันรูปแบบคำสั่งประจำได้ (git add / commit / merge / pull, สร้าง worktree, เขียน `.sdlc/**`, `sync-adapters.py --sync`) มี false positive เล็กน้อยที่ `git restore --staged` บน protected path (m7)
+  - subagent ทุกชนิดที่ไม่อยู่ใน policy (รวมผู้รีวิวและ explorer) ถูกจำกัดสิทธิ์เขียน protected path เหมือน `main` ตาม A1.2
+
+## Findings Summary (Blocker / Major / Minor)
+
+| ID | Severity | Location | Finding | Required Action |
+| :--- | :--- | :--- | :--- | :--- |
+| B1 | **Blocker** (High, security; พบโดย security audit และยืนยันซ้ำโดยผู้ตรวจนี้) | `scripts/sdlc_guard/commands.py` (`analyze`, ตัวแปร `shell_dir`) | regression ของ W1 เทียบกับ base: `dev-coding-agent` ผ่านบางคำสั่งที่ base เคยบล็อก เมื่อ `cd` ที่นำหน้าไม่มีผลต่อคำสั่งถัดไปจริง การติดตามแทนที่แทนที่จะเพิ่ม | แก้ให้ตรวจทั้งไดเรกทอรีเดิมและใหม่ เพิ่ม test เทียบกับ base ก่อน push; ส่งรอบใหม่ให้รีวิวซ้ำ |
+| S-M3 | **Major** (security) | `scripts/sdlc_guard/policy.json` (`protected_writes_except` ของ `main`) | ข้อยกเว้น `.sdlc/**` ของ `main` กว้างเกินเจตนา (ครอบข้อมูลภายในและ trace) | จำกัดให้แคบลงตามที่ต้องใช้จริง หรือรับความเสี่ยงอย่างชัดแจ้ง |
+| S-M5 | **Major** (security) | `scripts/sdlc_guard/precommit.py`, `guard.py`, threat model | ตัวแปร override ระดับ session ผ่อน pre-commit ด้วย กว้างกว่าที่แผนและคู่มือบอก | แยกตัวแปรหรือแก้ถ้อยคำในแผนและคู่มือ |
+| M1 | **Major** | `scripts/sdlc_guard/commands.py` (`analyze`, `_CD_COMMANDS`, ตัวแยก segment), แผน §5 ข้อ 2, `docs/guides/guard-threat-model.md` | การติดตามไดเรกทอรียังไม่ครอบรูปแบบคำสั่งธรรมดาทั้งหมดที่แผนตั้งเป้า: คำสั่งเปลี่ยนไดเรกทอรีที่อยู่หลังโครงสร้างควบคุมของ shell/PowerShell บางชนิด, รูปแบบย่อของ `cd` ใน cmd, ตัวแปรที่เปลี่ยนความหมายของ `cd`, และการวิเคราะห์การเขียนของ `git` ในตระกูล PowerShell ยังไม่มี ผลคือ `dev-coding-agent` และ `main` ยังเขียนไฟล์ protected ด้วยคำสั่ง shell ได้ในบางรูปแบบ (ผู้ตรวจยืนยันด้วย probe บนทั้ง 2 role) ช่องเหล่านี้มีมาก่อน PLAN-013 ไม่ใช่ regression แต่ข้ออ้างของแผน (ปิดช่องที่ทำด้วยคำสั่งธรรมดา, fixture ครอบ "ทุกแบบ") และถ้อยคำใน threat model ไม่ตรงความจริง | เลือก 1 ใน 2: (ก) ขยาย parser ให้ครอบ แล้วเพิ่ม test (ข) บันทึกเป็นความเสี่ยงคงเหลือใน §6 และแก้ถ้อยคำใน §5 ข้อ 2 กับ threat model ให้ตรงความจริง รายละเอียดรูปแบบส่งให้ security audit เก็บนอก repository |
+| M2 | **Major** | `scripts/sdlc_guard/commands.py` (การแยก redirect), แผน §5 ข้อ 3 | แผนระบุว่า role `main` เขียน protected path ด้วยคำสั่ง shell ได้ exit 2 แต่ตัวแยก redirect ไม่รู้จักตัวดำเนินการ redirect แบบหนึ่ง ทำให้การเขียนด้วยรูปแบบนั้นผ่านทั้ง `main` และ `dev-coding-agent` (มีมาก่อน PLAN-013 เมื่อตรวจบน `e3e2a92`) W2 ปิดเฉพาะ tool กับคำสั่งที่ parser อ่านออก | แก้ parser และเพิ่ม test หรือบันทึกเป็นความเสี่ยงคงเหลือพร้อมแก้ข้อความ §5 ข้อ 3 |
+| M3 | **Major** | `scripts/sdlc_guard/guard.py` (`git_is_tracked(repo_root)`), `paths.py` (A1.1), แผน §10 "ผลข้างเคียงที่คาดไว้" | หลัง A1.1 path ใต้ worktree ถูกแปลงเป็นสัมพัทธ์แล้ว แต่การตัดสินว่า test "tracked" ใช้ index ของ **root ที่ติดตั้ง hook** ไม่ใช่ของ worktree ไฟล์ test ที่ commit เฉพาะใน branch ของ worktree (เช่น test ที่ PLAN-013 เองเพิ่ม) จึงไม่ถูกมองว่า tracked และ `dev-coding-agent` แก้ได้ (ผู้ตรวจยืนยันด้วยการรันกับ root ที่ไม่มีไฟล์นั้น) ต่างจากที่ §10 บอกว่าจะถูกบล็อก "จาก test ที่ commit แล้ว" ช่องนี้กระทบการคุ้มครอง test oracle ของ `dev-coding-agent` ใน worktree | ให้ `is_tracked` ใช้ git ของ worktree ที่ path นั้นอยู่ หรือบันทึกเป็นความเสี่ยงคงเหลือและแก้ข้อความ §10 และเพิ่ม test |
+| M4 | **Major** | `scripts/sdlc_hook.py` / `scripts/sync-adapters.py` (`_SourceOnlyFinder`), แผน §4 W3, §5 ข้อ 4 | แผนระบุว่า loader "รับเฉพาะไฟล์ `<name>.py`" แต่ loader รับ layout แบบ package (ไดเรกทอรี) ของชื่อ module ด้วยและให้ความสำคัญก่อนไฟล์ `.py` ผู้ตรวจยืนยันในสำเนาชั่วคราวว่าโค้ดในนั้นถูกรัน พฤติกรรมเท่ากับ import ปกติ จึงไม่แย่กว่าเดิม แต่ไม่ตรงข้อความของแผน และ test ตาม §5 ข้อ 4 ครอบเฉพาะ cache / sourceless / extension จุดนี้อยู่ใน trust boundary เดียวกับ MAJ-1 (ต้องมีการเขียนใน directory ที่ถูก protect ก่อน) | ให้ loader ปฏิเสธ layout ที่ไม่ใช่ `<name>.py` หรือ `__init__.py` ของ package ที่ระบุไว้ แล้วเพิ่ม test หรือแก้ข้อความแผนให้ตรงพฤติกรรม |
+| m1 | Minor | `tests/test_guard_hardening.py::test_main_session_command_shapes_still_pass` | เงื่อนไข `A or B and C and D` อ่านยากและทำให้ assertion ของ role `dev-coding-agent` ทำงานเพียง 2 จาก 6 รูปแบบ ผู้ตรวจรันครบ 6 รูปแบบด้วย probe แล้วผ่านทั้ง 2 role แต่ test เองไม่ยืนยัน (§5 ข้อ 2 ระบุทั้ง 2 role) | แยก test ต่อ role และ assert ทุกรูปแบบที่ควรผ่าน |
+| m2 | Minor | `tests/test_guard_hardening.py` | mutation ที่ไม่ถูกจับ 2 จุด: การรีเซ็ตไดเรกทอรีเป็น "ไม่ทราบ" หลัง `popd`, และ loader จาก source ของ `sync-adapters.py` (test ครอบเฉพาะ `sdlc_hook.py`) | เพิ่ม test 2 ข้อ |
+| m3 | Minor | `scripts/sdlc_guard/trace_hooks.py`, `.claude/settings.json` | pattern `python3 -m unittest*` และ `git status*` / `git diff*` ยังเป็นแบบไม่เว้นวรรค ซึ่งเป็นรูปแบบเดียวกับที่ W4 ปรับเพราะ "จับชื่อยาวกว่าได้" §6 รับความเสี่ยงของ unittest แล้ว แต่ไม่ได้ระบุเรื่องรูปแบบ prefix | บันทึกในแผน §6 หรือปรับเป็น `unittest` ตามด้วยช่องว่าง |
+| m4 | Minor | แผน §9 / digest | วัดเวลา hook เฉพาะ macOS (52 เป็น 60 ms ตามที่บันทึก) §5 ข้อ 8 ต้องวัดทุก OS บน CI | ติดตามหลัง push |
+| m5 | Minor | แผน §9, digest §5 | แผนว่า test ใหม่ fail 47 กรณีย่อยบน `e3e2a92` ผู้ตรวจรันได้ 66 failures + 2 errors (ระดับ subTest, รวม test ของ A1 ที่เพิ่มหลังตัวเลขเดิม) ตัวเลขใน §9 ล้าสมัย ไม่กระทบข้อสรุป | อัปเดตตัวเลข |
+| m6 | Minor | `docs/guides/guard-threat-model.md`, `docs/operating-model/constitution.md` §2, `AGENTS.md` | (ก) threat model บอกว่า pre-commit ยังเป็นด่านสุดท้าย แต่ตัวแปร override ตัวเดียวกันมีผลกับ pre-commit ด้วย ถ้าตั้งไว้ทั้ง session ด่านนั้นก็เปิด (ข) ข้อความใน constitution §2 / AGENTS.md ยังเขียนว่า agent แก้ protected path ได้เมื่อได้รับมอบหมาย Framework Change ซึ่งไม่ตรงกับกฎ `main` ใหม่ (ค) ถ้อยคำเรื่องการเปลี่ยนไดเรกทอรีเกินกว่าที่ M1 ยืนยัน constitution เป็น protected ต้อง Human แก้ | แก้ถ้อยคำ (ข) ผ่าน Human; (ก)(ค) แก้ได้ในรอบนี้ |
+| m7 | Minor | พฤติกรรมของ guard | false positive เล็กน้อย: `git restore --staged` บน protected path (แก้เฉพาะ index) ถูก block สำหรับ `main`; `dev-coding-agent` ที่ใช้ `cd` ไปยังตัวแปรแล้วเขียนไฟล์สัมพัทธ์ถูก block ตามเจตนา (ควรแจ้งในคู่มือ dev) | บันทึกในคู่มือ ไม่ต้องแก้โค้ด |
+| m8 | Minor | แผน §6 / PLAN-011 | Minor ที่เปิดอยู่จาก PLAN-011 (m1, m3–m7, m9, D-1, N-1–N-4) ไม่ถูกแตะ ซึ่งตรงกับแผน (รวมเฉพาะที่แตะไฟล์เดียวกัน) ไม่พบรายการที่แตะไฟล์เดียวกันและควรรวม | ไม่ต้องทำ |
+
+## Council Pressure-Test
+- **Lenses Used:** Contrarian, Outsider, Executor (โมเดลเดียวสวมหลายมุม)
+- **Preserved Dissent (Contrarian):** "ข้อความของแผนและ threat model บอกว่าช่องที่ทำด้วยคำสั่งธรรมดาถูกปิดแล้ว แต่ผู้ตรวจพบรูปแบบคำสั่งธรรมดาที่ยังผ่านอยู่หลายรูปแบบ ถ้า push ทั้งที่ข้อความยังเป็นเช่นนี้ repository สาธารณะจะอ้างความคุ้มครองที่ไม่มีจริง และ guard ที่เข้มขึ้นเฉพาะบางรูปแบบทำให้ผู้ใช้ไว้ใจเกินจริง"
+- **Outsider:** คำว่า "ปิด" ใน §4 W1 และ "ติดตามไดเรกทอรี" ใน threat model อ่านได้ว่าครอบคลุมทุกรูปแบบ ผู้อ่านใหม่ไม่รู้ว่าครอบเฉพาะรูปแบบที่ parser รู้จัก ควรระบุขอบเขตตรง ๆ แบบไม่เผยรูปแบบที่ยังเปิด
+- **Executor:** ทางที่เล็กที่สุดคือแก้ M3 และ M4 ในโค้ด (เล็กและตรงจุด) ส่วน M1 และ M2 ให้เลือกระหว่างขยาย parser กับบันทึกเป็นความเสี่ยงคงเหลือ แล้วให้ Human ตัดสินใน §8 ใหม่หรือภาคผนวก A2 ก่อน push
+- **Blind-Spot Check (what did all passes miss?):** (1) ทุก pass วัดความถูกต้องของ parser เทียบกับ test ที่เขียนจากรูปแบบที่ผู้ implement นึกถึง ไม่มีใครทำ differential เทียบกับ shell จริง (2) W2 และ A1.2 เปลี่ยนกฎของทุก subagent พร้อมกัน ยังไม่มีหลักฐานจากการใช้งานจริงว่าผู้รีวิว/explorer ที่ต้องเขียนไฟล์ใน flow ปกติไม่ถูกบล็อก (3) W5 เป็นข้ออ้างเดียวที่ไม่มีหลักฐานเชิงพฤติกรรมเลยก่อน push
+- **Blind-spot จริงที่เกิดขึ้น:** ผู้ตรวจนี้ทำ mutation และ probe แล้วยังพลาด B1 เพราะเทียบ "ทำงานถูก" ไม่เทียบ "ไม่แย่กว่า base" ในกรณีที่ `cd` ไม่มีผล security audit จับได้ ข้อนี้เป็นเหตุให้รอบถัดไปต้องรัน differential เทียบ base ทุกคำสั่งในชุด test ใหม่
+- **Verdict & One Next Step:** รอบที่ 1 รวม `blocked_security` ขั้นถัดไป: แก้ B1 พร้อม test เทียบ base ตัดสินใจ M1/M2 และแก้ M3/M4, S-M3, S-M5 และถ้อยคำในแผน §4 W1 กับคู่มือ แล้ว commit ใหม่ส่งรีวิวเป็นรอบที่ 2 (ผู้ตรวจรอบ 2 บันทึกสถานะรายข้อ)
+
+## ที่ยังไม่ได้ตรวจ / ยืนยันไม่ได้
+- CI ทั้ง 6 jobs, Windows (รวม W5 จริง, `TestLauncherCmdBehaviour`), Linux, Python 3.10 และ 3.12
+- พฤติกรรมของ agent client จริง: การจับคู่ allow pattern (W4) เป็นหน้าที่ของ harness ผู้ตรวจตรวจเฉพาะตัวไฟล์และ test
+- ค่าที่ W5 อ้าง: ผลของตัวแปรสภาพแวดล้อมต่อ `cmd.exe` ที่ตั้งภายใน batch file ตรวจได้โดยการอ่านเท่านั้น
+- เวลา hook บน OS อื่น, ข้อความแชตการอนุมัติต้นฉบับของ §8 และ §10, ผู้ที่ apply patch protected
+- ผล `security-audit-agent` (แยกต่างหาก)
+
+## Pending Gate 3 sign-off
+
+> Human ต้องกรอกเองทุกช่อง ผู้ตรวจไม่ได้กรอกและไม่ได้ waive ข้อใด ตารางนี้ใช้ยืนยันการรับความเสี่ยงที่เหลือตาม ID ถ้าข้อ Major ถูกแก้แล้ว ให้ผู้ตรวจรอบ 2 บันทึกสถานะ "แก้แล้ว" ก่อน
+
+| ID | ผลกระทบสั้น ๆ | การตัดสินของ Human (Accepted / Fix first / Rejected) | ผู้ตัดสิน | เวลา (Asia/Bangkok) |
+| :--- | :--- | :--- | :--- | :--- |
+| B1 | regression ของ W1: ผ่านคำสั่งที่ base เคยบล็อกสำหรับ `dev-coding-agent` (ต้องแก้ก่อน push ไม่ใช่ข้อรับความเสี่ยง) | Pending | Pending | Pending |
+| M1 | การติดตามไดเรกทอรียังไม่ครอบทุกรูปแบบคำสั่งธรรมดา | Pending | Pending | Pending |
+| S-M3 | ข้อยกเว้น `.sdlc/**` ของ `main` กว้างเกินเจตนา | Pending | Pending | Pending |
+| S-M5 | ตัวแปร override ระดับ session ผ่อน pre-commit ด้วย | Pending | Pending | Pending |
+| M2 | การเขียนด้วยคำสั่ง shell บางรูปแบบของ `main` ยังไม่ถูก block (parser) | Pending | Pending | Pending |
+| M3 | test ที่ commit เฉพาะใน branch ของ worktree ไม่ถูกคุ้มครองจาก `dev-coding-agent` | Pending | Pending | Pending |
+| M4 | ขอบเขตของ loader จาก source กว้างกว่าที่แผนระบุ | Pending | Pending | Pending |
+| R-1 | ความเสี่ยงคงเหลือตาม §6: การเขียนในโค้ดที่ agent รัน (รวมไฟล์ test ใหม่) guard มองไม่เห็น | Pending | Pending | Pending |
+| R-2 | ความเสี่ยงคงเหลือตาม §6: ไฟล์ตั้งค่าในเครื่องของ harness บางไฟล์ไม่ถูกคุ้มครอง | Pending | Pending | Pending |
+| R-3 | ความเสี่ยงคงเหลือตาม §6: repo ซ้อนที่มี root ของตัวเองอยู่นอกขอบเขตกฎ (PLAN-012) | Pending | Pending | Pending |
+| R-4 | ความเสี่ยงคงเหลือตาม §6: launcher `sh` หา interpreter จาก `PATH` | Pending | Pending | Pending |
+| W5-V | W5 ยังไม่ยืนยันบน Windows CI (ยืนยันหลัง push; ถ้า test ไม่ผ่านต้องเปลี่ยนวิธีของ launcher ตาม §4 W5) | Pending | Pending | Pending |
+| SEC-* | ข้อสังเกตจาก `security-audit-agent` (อ้างตาม ID ในรายงานของผู้ตรวจนั้น) | Pending | Pending | Pending |
+
+## Gate 3 Human Sign-Off
+- **Reviewer:** `[Human Maintainer / Tech Lead]`
+- **Decision:** `Pending` (`Approved` / `Changes Requested`)
+- **Timestamp:** `Pending`

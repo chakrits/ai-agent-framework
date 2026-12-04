@@ -37,7 +37,7 @@ FORBIDDEN_TRACE_EVENTS = ("WorktreeCreate", "WorktreeRemove", "MessageDisplay", 
 
 _ALLOWED_SCRIPTS = (
     "scripts/sdlc_trace.py", "scripts/sync-adapters.py", "scripts/validate_work_item.py", "scripts/validate-contracts.py",
-    "scripts/validate-context-budget.py", "scripts/doctor.py", "scripts/worktree.py", "evals/run_evals.py",
+    "scripts/validate-context-budget.py", "scripts/doctor.py", "scripts/worktree.py", "evals/run_evals.py --mode contract",
 )
 # Named scripts only: a wildcard over scripts/ or evals/ would let an agent run any script it just created.
 CLAUDE_PERMISSIONS_ALLOW = (

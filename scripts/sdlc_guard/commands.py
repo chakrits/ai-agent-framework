@@ -15,7 +15,7 @@ from typing import Mapping
 from . import trace_config
 
 # Environment variables that only a human may set (overrides for gates / guard).
-HUMAN_ONLY_OVERRIDES = ("RELEASE_APPROVAL", "SDLC_ALLOW_PROTECTED", "SDLC_GUARD_FAIL_OPEN")
+HUMAN_ONLY_OVERRIDES = ("RELEASE_APPROVAL", "SDLC_ALLOW_PROTECTED", "SDLC_ALLOW_PROTECTED_TOOLS", "SDLC_GUARD_FAIL_OPEN")
 
 _PREFIX_COMMANDS = {"sudo", "env", "command", "nohup", "time", "exec", "builtin", "nice"}
 _POSIX_ALL_ARGS = {"rm", "rmdir", "unlink", "touch", "truncate", "tee", "shred", "mv", "chmod", "chown"}
@@ -356,9 +356,12 @@ def analyze(command: str, family: str) -> CommandFacts:
                     facts.unresolved_writes.add(token)
             else:
                 resolved = base.rstrip("/\\") + "/" + token
-        facts.path_tokens.add(resolved)
-        if write:
-            facts.write_targets.add(resolved)
+        # Judge the path both where the directory change leads and where it does not: the change can be a no-op
+        # (the directory is missing, the command runs in a subshell, a pipeline or the background).
+        for candidate in {token, resolved}:
+            facts.path_tokens.add(candidate)
+            if write:
+                facts.write_targets.add(candidate)
 
     for seg in split_segments(command, family):
         if family == "powershell":

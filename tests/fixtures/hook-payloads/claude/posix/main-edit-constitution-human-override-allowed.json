@@ -4,7 +4,7 @@
   "expect_exit": 0,
   "tracked": [],
   "env": {
-    "SDLC_ALLOW_PROTECTED": "1"
+    "SDLC_ALLOW_PROTECTED_TOOLS": "1"
   },
   "payload": {
     "session_id": "s1",

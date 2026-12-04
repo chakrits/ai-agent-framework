@@ -20,6 +20,7 @@
 - ขอบเขตของกฎ: กฎครอบคลุม path ใต้ root ที่ติดตั้ง hook รวม `.worktrees/<ชื่อ>/` และทุก role (role ที่ `policy.json` ไม่ระบุใช้กฎของ `default_role`) path นอก root นั้น เช่น repo ซ้อนที่มี root ของตัวเอง ไม่ถูกตรวจ ด่านที่เหลือคือ pre-commit (ซึ่งผ่อนลงถ้าตั้ง `SDLC_ALLOW_PROTECTED` เอง) และ CI
 - การเปลี่ยนไดเรกทอรีที่ซ่อนอยู่ในโครงสร้างคำสั่งที่ guard ไม่วิเคราะห์ กฎ "ไม่รู้ไดเรกทอรี = บล็อก" ของ `dev-coding-agent` ครอบคลุมเฉพาะการเปลี่ยนไดเรกทอรีที่ guard อ่านออก
 - allow list ของ harness ยังรับ argument บางแบบที่เปลี่ยนพฤติกรรมของ script ที่อนุญาต และไฟล์ตั้งค่าส่วนตัวของ session (`.claude/settings.local.json`) ยังไม่อยู่ใน protected globs ติดตามเป็นรหัส S2-02 และ S2-03
+- รูปแบบ quoting และ redirect ที่ parser ของ guard ยังไม่ตรงกับ shell จริงทุกตัว (ติดตามเป็น S3-05 และ R3-m1 ถึง R3-m3) และ symlink ที่สร้างในคำสั่งเดียวกับที่เขียนผ่านมัน
 - ตัวแปร `SDLC_ALLOW_PROTECTED_TOOLS` ที่ Human ฝังไว้ในไฟล์ตั้งค่า shell จะมีผลกับทุก session ตั้งเฉพาะตอนเปิด session ที่ต้องการข้าม
 - ผู้ที่ควบคุม `PATH`, ตัว interpreter หรือไฟล์ตั้งค่าในเครื่องของ harness
 - repo ลูกที่ checkout ซ้อนใต้ framework มี index และ hook ของตัวเอง ใช้ Human/QA review เป็นตัวคุม (ดู PLAN-012)

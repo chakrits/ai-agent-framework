@@ -272,6 +272,81 @@ class TestGluedRedirectsAndTraceExport(unittest.TestCase):
         self.assertTrue(decide("python3 scripts/sdlc_trace.py summary --work-item INT-001").allowed)
 
 
+class TestOperatorsInQuotesAndTraceScriptArguments(unittest.TestCase):
+    """Round 4: an operator-like word in quotes never hides a real redirect, the trace export rule applies only to a
+    real run of the script, and redirects without a readable target fail closed."""
+
+    PROTECTED = "scripts/sdlc_guard/guard.py"
+
+    def test_quoted_or_escaped_operators_do_not_swallow_the_real_redirect(self) -> None:
+        shapes = (
+            'echo "<" > {p}', "echo \\< >{p}", 'echo ">|" >{p}', 'echo ">">{p}', "echo '>'>{p}",
+            'echo "<" >{p}', 'echo "a > b" >{p}', "echo '<' >> {p}",
+        )
+        for role in (None, DEV):
+            for shape in shapes:
+                with self.subTest(role=role or "main", shape=shape):
+                    self.assertFalse(decide(shape.format(p=self.PROTECTED), role).allowed)
+
+    def test_quoted_operators_in_other_shell_families(self) -> None:
+        for command in ('echo ">">{p}', 'echo "<" > {p}'):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command.format(p=self.PROTECTED), tool="PowerShell", windows=True).allowed)
+        self.assertFalse(decide('cmd /c echo ^>>{p}'.format(p=self.PROTECTED), windows=True).allowed)
+
+    def test_a_quoted_operator_alone_is_not_a_redirect(self) -> None:
+        for command in ('echo "<"', "echo '>' docs/plans/a.md", 'git commit -m "a > b"', 'echo "x" > docs/plans/a.md'):
+            with self.subTest(command=command):
+                result = decide(command)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_input_redirection_branch_reads_and_never_writes(self) -> None:
+        facts = commands.analyze("tee out.txt < in.txt", "posix")
+        self.assertEqual(facts.write_targets, {"out.txt"})
+        self.assertIn("in.txt", facts.path_tokens)
+        self.assertTrue(decide("tee docs/plans/out.md < docs/plans/in.md").allowed)
+        self.assertFalse(decide("tee x < .env").allowed)
+
+    def test_spaced_and_glued_ampersand_redirects_write_the_file(self) -> None:
+        for role in (None, DEV):
+            for shape in ("echo x >& {p}", "echo x 1>& {p}", "echo x>&{p}", "bash -c 'echo x >& {p}'", "tee<<<x {p}", "tee <<<x {p}"):
+                with self.subTest(role=role or "main", shape=shape):
+                    self.assertFalse(decide(shape.format(p=self.PROTECTED), role).allowed)
+        for command in ("echo x >&2", "echo x >& 2", "echo x 2>&1", "echo x >&-"):
+            with self.subTest(command=command):
+                self.assertTrue(decide(command).allowed)
+
+    def test_redirect_without_a_readable_target_fails_closed(self) -> None:
+        for command in ("echo x >", "echo x >>", "cat <", "echo x > > docs/plans/a.md"):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command).allowed)
+
+    def test_trace_export_only_counts_when_the_script_is_actually_run(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "rm {p} sdlc_trace.py export --out /tmp/x",
+                "tee {p} sdlc_trace.py export",
+                "sed -i s/a/b/ {p} sdlc_trace.py export --out=/tmp/x",
+                "touch {p} scripts/sdlc_trace.py export --out /tmp/x",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+    def test_trace_export_abbreviations_repeats_and_hook_entry_are_write_targets(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --ou {p}",
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --o {p}",
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --ou={p}",
+                "python3 scripts/sdlc_trace.py export --out /tmp/a --out {p} --work-item INT-001",
+                "python3 scripts/sdlc_trace.py export --out {p} --out /tmp/a --work-item INT-001",
+                "python3 scripts/sdlc_hook.py traces export --work-item INT-001 --out {p}",
+                "py -3 scripts/sdlc_trace.py export --work-item INT-001 --out {p}",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+
 class TestSymlinkedParents(unittest.TestCase):
     """S2-04: a symlinked parent directory must not hide a protected target when the file does not exist yet."""
 

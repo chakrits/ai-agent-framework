@@ -223,3 +223,42 @@ verdict: blocked_security
 
 ## Evidence ที่ไม่ใส่ใน repo
 ชุดคำสั่งและผลเทียบ base เก็บเฉพาะในเครื่องของผู้ตรวจ ไม่ได้ commit
+
+---
+
+# Round 3 · รีวิว delta `191ce0f..f91023b` (base เทียบ regression: `e3e2a92`)
+
+- **ผู้ตรวจ:** `code-reviewer-agent` (ไม่ใช่ผู้เขียนโค้ด) · 2026-12-04
+- **verdict รอบ 3:** `changes_requested` (Blocker 0 / Major 2 / Minor 5) ตาราง Gate 3 ด้านบนยัง Pending ทุกช่อง ไม่ได้กรอกหรือ waive อะไร
+- **ขอบเขต/วิธีตรวจ:** อ่าน raw diff `191ce0f..f91023b` ก่อน digest; สร้าง corpus ของผมเอง (posix 607, powershell 61, cmd 40 คำสั่ง x role main และ `dev-coding-agent`, รวม Write/Edit และ symlink จริงบน macOS) เทียบ `analyze` และ `decide` กับ `e3e2a92` และ `191ce0f`; mutation 7 จุด; รัน `python3 -m unittest discover -s tests` (SDLC_TRACE_DIR เป็น temp) ได้ **294 tests, OK (skipped=4)** ตรงกับที่อ้าง รายละเอียดวิธีทำซ้ำเก็บที่ `.sdlc/security/plan-013/round3-reproductions.md` (gitignored)
+
+## ผล regression
+ไม่พบ regression: ไม่มีคำสั่งใน corpus ที่ `e3e2a92` หรือ `191ce0f` บล็อกแล้วตัวใหม่ปล่อย (ทั้ง role main และ dev, ทุก family) ส่วนที่บล็อกเพิ่มเป็นรูป glued ที่ตั้งใจ ไม่พบ false positive เพิ่มกับคำสั่งทั่วไป 40 แบบ (`git commit -m "a > b"`, `python3 -c "print(1>0)"`, `--format=a>b`, `$((3>2))`, `[[ 3 > 2 ]]`, `2>&1`, `&>/dev/null`, heredoc, `<<<`, `<(..)`, `awk '$1>3'`, `grep "<div>"`, `tee x < y`, export `--out` ไปที่อนุญาต) Symlink: ทดสอบ repo root ใต้ `/var` (symlink ไป `/private/var`), โฟลเดอร์แม่เป็น symlink, leaf dangling, symlink แบบ absolute, symlink loop, path ตัวพิมพ์ใหญ่: ทุกกรณีให้ผลถูก และการ remap root ทำงาน (ไม่ทำให้ path ปกติถูกบล็อก)
+
+## Findings
+
+| ID | ระดับ | ตำแหน่ง | ข้อค้นพบ | ข้อเสนอ |
+| :--- | :--- | :--- | :--- | :--- |
+| R3-M1 | **Major** | `scripts/sdlc_guard/commands.py:452-459` | `>&` ที่มีช่องว่างตามหลัง (`cmd >& FILE`, รูป bash ที่พบบ่อยกว่ารูป glued) ไม่ถูกนับเป็น write: โค้ดดึง token ถัดไปมาเป็น target ก่อน แล้วจึงตัด `&` ทำให้ target ว่างและ token ถัดไปถูกใช้เป็น argument ปกติ ทั้ง main และ dev ผ่าน (base ก็ผ่าน จึงไม่ใช่ regression) แต่แผน §12 อ้างว่า `>&` ถูกวิเคราะห์ ผู้ใช้อ่านแล้วเข้าใจว่าครอบคลุม | ตัด `&` ออกก่อนเช็ก `if not target` แล้วดึง token ถัดไป (ยกเว้น `&N` และ `&-`) และเพิ่ม test รูปมีช่องว่าง |
+| R3-M2 | **Major** | `scripts/sdlc_guard/commands.py:501-508`, `570-576` | S2-01 ปิดไม่สนิท: `_trace_out_targets` มองหาเฉพาะ `--out` ตรง ๆ และคืนค่าแรก แต่ argparse ของ `sdlc_trace.py export` (`trace_cli.py:424`, ไม่ได้ปิด `allow_abbrev`) รับ prefix ที่ไม่กำกวม (`--ou`, `--o`) และใช้ค่าหลังสุดเมื่อมี `--out` ซ้ำ จึงเขียนไฟล์ปลายทางโดยไม่ถูกตรวจ (ยืนยันกับ argparse จริง; ปล่อยทั้ง main และ dev) นี่คือเส้นทางเขียน protected path ที่ fix ตั้งใจปิด | ตรวจทุก token ที่เป็น prefix ของ `--out` (ยาว >= 3) และทุกค่าที่ซ้ำ ไม่ใช่เฉพาะค่าแรก หรือบล็อก/ตรวจทุก flag ที่ไม่รู้จักของ `export`; อีกทางคือตั้ง `allow_abbrev=False` ใน `build_parser` (ยังต้องจัดการ repeat) |
+| R3-m1 | Minor | `commands.py:143`, `200` (และ `split_segments` บรรทัด 107) | ตัวสแกนใช้ escape ภายใน double quote ของ family `cmd` ด้วย แต่ใน cmd อักขระ `^` ไม่เป็น escape ในเครื่องหมายคำพูด ทำให้ `"...^">FILE` อ่านผิดและ redirect ไม่ถูกนับ (มีอยู่เดิมใน split/tokenizer จึงไม่ใช่ regression; delta คัดลอกพฤติกรรมเดิม) | ใน family `cmd` ปิด escape เมื่ออยู่ใน quote |
+| R3-m2 | Minor | `commands.py:132-187` | ANSI-C quoting (`$'..\'..'`) แล้วตามด้วย redirect แบบ glued ไม่ถูกนับ เพราะตัวสแกนมอง `\'` ใน single quote เป็นตัวปิด (รูปมีช่องว่างยังถูกบล็อก) รูปแบบ shell เฉพาะทาง จัดเข้ากลุ่ม M1/M2 ที่ Human รับรู้แล้ว | จดไว้ใน §12 รายการค้าง |
+| R3-m3 | Minor | `commands.py:176` | heuristic `written[-1:] in {"&","*"}` ทำให้ `x*>FILE` (PowerShell: ยังไม่ได้ยืนยันกับ pwsh จริง ว่า `*>` ต้องอยู่ต้น token หรือไม่) ผ่าน และ output ของ process substitution `>(tee FILE)` ผ่านเหมือน base | ยืนยันกับ pwsh จริง หรือจดเป็นข้อจำกัด |
+| R3-m4 | Minor | `tests/test_guard_hardening.py` (`TestGluedRedirectsAndTraceExport`) | test oracle: mutation 7 จุดของ delta: จับได้ 6 (ถอด `>\|`/`>&` ใน split_segments, ถอด `_space_redirects`, ถอด `_trace_out_targets`, ถอด `>&file` strip, symlink ย้อนเป็น lexists, ถอด root remap แต่ **จับได้เฉพาะบน macOS** ที่ tmp อยู่ใต้ symlink; บน Linux CI `/tmp` ไม่ใช่ symlink จึงไม่ครอบ remap) ที่หลุดคือบล็อก `<` (`commands.py:443`): ถอดแล้ว test ยังผ่านทั้งที่พฤติกรรมเปลี่ยน (`tee docs/a.md < scripts/sdlc_guard/guard.py` ที่ควรผ่านจะถูกบล็อกผิด) | เพิ่ม test `tee OUT < PROTECTED` ควรผ่าน และ test symlink root ที่สร้าง symlink เองให้ไม่ขึ้นกับ OS |
+| R3-m5 | Minor | `docs/plans/plan-013-guard-hardening.md` §12 | ถ้อยคำเกินจริง: "redirect ที่เขียนติดคำสั่ง ... ถูกวิเคราะห์เหมือนรูปแบบที่มีช่องว่าง" และ "`--out` ... นับเป็น write target" จริงเฉพาะรูปมาตรฐาน ดู R3-M1, R3-M2, R3-m1, R3-m2 และรายการ M1/M2 ที่ค้าง | แก้ถ้อยคำหลังแก้ R3-M1/M2 หรือเพิ่ม "เฉพาะรูปที่ guard อ่านออก" และระบุ `>& FILE` |
+
+ตรวจแล้วไม่พบปัญหา (เพื่อไม่ให้ซ้ำรอบหน้า): `^>` ของ cmd (escape ถูก, `^^>` ยังเป็น redirect), backtick ของ PowerShell, `-gt`, `2>&1`, `>&2`, `>&-`, `*>` แบบมีช่องว่าง, `<` ใน PowerShell/cmd, path แบบ backslash ของ Windows, `a>b` ใน quote, `\>` ที่ตามด้วย `&` หรือ `|` (ยังแยก segment ถูก), ตัวพิมพ์ใหญ่บนไฟล์ระบบ case-insensitive, symlink loop (realpath ไม่ throw), documents ส่วนอื่นที่แก้ (threat model, trace manual, จำนวน test 24/30/35 ตรงกับไฟล์)
+
+## Council Pressure-Test (รอบ 3)
+ไม่บังคับ (diff ไม่ใช่ `risk_tier: high` ตามที่ระบุ) แต่เปลี่ยนเป็น security hardening จึงตรวจ blind-spot สั้น ๆ:
+- **Contrarian:** "ยิ่งเพิ่มการ parse shell ทีละรูป ยิ่งมีรูปที่หลุดอีก (>& มีช่องว่าง, abbrev ของ argparse)" เก็บคำเตือนนี้ไว้: ทางที่ยั่งยืนคือ deny-by-default สำหรับสิ่งที่ parser ไม่แน่ใจ (flag ที่ไม่รู้จักของ `export`, redirect ที่ target ว่าง) แทนการไล่ปิดรูปทีละอัน
+- **Executor:** แก้ R3-M1 และ R3-M2 (สองจุดเล็ก ไม่แตะ protected path ของ policy) พร้อม test แล้วจึงนำไป Gate 3
+- **Blind-spot check:** ทุกรอบเทียบกับ parser ของ guard เอง ยังไม่ได้เทียบกับ bash/pwsh/cmd จริงสำหรับ corpus ทั้งหมด (ยืนยันเฉพาะ argparse จริง)
+- **Next step:** แก้ R3-M1/R3-M2 + test แล้วให้ผู้ตรวจรอบ 4 ตรวจเฉพาะ delta
+
+### ผล security audit รอบที่ 3 (`security-audit-agent`, `f91023b`): `blocked_security`
+- **Blocker (regression ของรอบ 3):** S3-01 operator ใน quote หรือถูก escape ทำให้ปลายทาง redirect หาย (เทียบ base: บล็อกแล้วปล่อย) · S3-02 กฎ `export --out` แทนที่ปลายทางเขียนของคำสั่งอื่นที่มีชื่อ script เป็นอาร์กิวเมนต์
+- **Medium:** S3-03 `--out` แบบตัวย่อ, ซ้ำ และทาง `traces export` ไม่ถูกนับ · S3-04 `>& FILE` แบบมีช่องว่าง (มีก่อน PLAN-013)
+- **Low-Medium:** S3-05 `..` หลัง symlink, symlink ในคำสั่งเดียวกัน, wrapper `sudo sh -c` และ `env X=1 bash -c`
+- **ตรวจแล้วปิดจริง:** S2-04 (symlink ของโฟลเดอร์แม่ รวมข้อยกเว้น `.sdlc/security/**`) และ regression ของ cd-wrapper (78,228 กรณี ไม่มี)
+- **แก้แล้วในรอบ 4:** S3-01 ถึง S3-04 (ดู §13 ของแผน) ผู้ตรวจรอบ 4 ต้องตรวจซ้ำเฉพาะ delta ตารางยืนยันความเสี่ยง Gate 3 ยังเป็น Pending

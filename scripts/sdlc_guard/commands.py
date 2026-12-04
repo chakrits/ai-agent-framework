@@ -84,6 +84,8 @@ class CommandFacts:
     assignments: set[str] = field(default_factory=set)
     # Relative write targets that follow a directory change the guard cannot resolve (variable, ~, -, popd, bare cd).
     unresolved_writes: set[str] = field(default_factory=set)
+    # Redirect operators without a target the guard can read (fail closed).
+    unreadable_redirects: list[str] = field(default_factory=list)
 
 
 def _base(token: str) -> str:
@@ -129,9 +131,16 @@ def split_segments(command: str, family: str) -> list[str]:
     return [s.strip() for s in segs if s.strip()]
 
 
-def _space_redirects(segment: str, family: str) -> str:
-    """Put spaces around unquoted ``>``, ``>>``, ``>|`` and ``<`` so a glued redirect (``echo x>file``) tokenizes
-    like a spaced one. ``2>``, ``&>``, ``>&1``, heredocs (``<<``), here-strings and process substitution stay as written."""
+_OP_MARK = "\x01"
+_OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>|>\||>|<)(.*)$")
+
+
+def _mark_redirects(segment: str, family: str) -> str:
+    """Mark and space out unquoted ``>``, ``>>``, ``>|``, ``>&`` and ``<`` so a glued redirect (``echo x>file``)
+    tokenizes like a spaced one. Only operators outside quotes and escapes get the marker, so a quoted or escaped
+    ``>`` stays an ordinary argument. ``2>``, ``&>``, ``>&1``, process substitution and ``<<`` here-documents are
+    kept as written."""
+    segment = segment.replace(_OP_MARK, "\ufffd")
     escape = {"posix": "\\", "powershell": "`", "cmd": "^"}[family]
     quotes = {"'", '"'} if family != "cmd" else {'"'}
     out: list[str] = []
@@ -157,6 +166,8 @@ def _space_redirects(segment: str, family: str) -> str:
             continue
         nxt = segment[i + 1] if i + 1 < n else ""
         if ch == "<" and nxt in {"<", "("}:
+            if out and not out[-1][-1:].isspace():
+                out.append(" ")
             while i < n and segment[i] == "<":
                 out.append("<")
                 i += 1
@@ -173,12 +184,14 @@ def _space_redirects(segment: str, family: str) -> str:
                 if j < n and segment[j] == "|":
                     j += 1
             written = "".join(out)
-            attached = bool(re.search(r"(?:^|\s)\d$", written)) or written[-1:] in {"&", "*"}
+            attached = bool(re.search(r"(?:^|\s)\d+$", written)) or written[-1:] in {"&", "*"}
             if written and not attached and not written[-1].isspace():
                 out.append(" ")
-            out.append(segment[i:j])
-            if not (j < n and segment[j] == "&"):
-                out.append(" ")
+            out.append(_OP_MARK + segment[i:j])
+            if j < n and segment[j] == "&":
+                out.append("&")
+                j += 1
+            out.append(" ")
             i = j
             continue
         out.append(ch)
@@ -432,7 +445,7 @@ def analyze(command: str, family: str) -> CommandFacts:
             m = _CMD_ASSIGN_RE.match(seg)
             if m:
                 facts.assignments.add(m.group(1).upper())
-        raw_tokens = tokenize(_space_redirects(seg, family), family)
+        raw_tokens = tokenize(_mark_redirects(seg, family), family)
         if family == "posix":
             raw_tokens = _strip_subshell_parens(raw_tokens)
         tokens: list[str] = []
@@ -440,25 +453,34 @@ def analyze(command: str, family: str) -> CommandFacts:
         i = 0
         while i < len(raw_tokens):
             tok = raw_tokens[i]
-            if tok == "<":
-                # Input redirection reads: judge the file as a path, never as a write target.
-                if i + 1 < len(raw_tokens):
-                    add(raw_tokens[i + 1], shell_dir, False)
-                i += 2
-                continue
-            m = _REDIRECT_RE.match(tok)
-            if m and tok[0] in "0123456789&*>":
-                target = m.group(1)
-                if target.startswith("|"):
-                    target = target[1:]
+            m = _OP_RE.match(tok)
+            if m:
+                _fd, op, glued = m.groups()
+                following = raw_tokens[i + 1] if i + 1 < len(raw_tokens) else ""
+                has_next = bool(following) and not _OP_RE.match(following)
+                consumed = 1
+                target = ""
+                dup = False
+                if glued.startswith("&") and op != "<":
+                    rest = glued[1:]
+                    if rest:
+                        target = rest
+                    elif has_next:
+                        target, consumed = following, 2
+                    dup = bool(re.fullmatch(r"\d+|-", target))  # '>&2' and '>&-' only duplicate or close a descriptor
+                elif glued:
+                    target = glued  # not produced by the marker; kept for safety
+                elif has_next:
+                    target, consumed = following, 2
+                i += consumed
+                if dup:
+                    continue
                 if not target:
-                    i += 1
-                    target = raw_tokens[i] if i < len(raw_tokens) else ""
-                if target.startswith("&") and not re.fullmatch(r"&(?:\d+|-)", target):
-                    target = target[1:]  # '>&file' writes the file; '>&2' and '>&-' only duplicate or close a descriptor
-                if target and not target.startswith("&") and target.casefold() not in {"/dev/null", "nul", "$null"}:
+                    facts.unreadable_redirects.append(tok.replace(_OP_MARK, ""))
+                elif op == "<":
+                    add(target, shell_dir, False)  # input redirection reads: a path, never a write target
+                elif target.casefold() not in {"/dev/null", "nul", "$null"}:
                     redirects.append(target)
-                i += 1
                 continue
             tokens.append(tok)
             i += 1
@@ -474,7 +496,7 @@ def analyze(command: str, family: str) -> CommandFacts:
         cmd = _base(tokens[0])
         seg_dir = _git_dir(tokens[1:], shell_dir) if cmd == "git" else shell_dir
 
-        writes = set(_write_targets(tokens, family))
+        writes = set(_write_targets(tokens, family)) | set(_trace_out_targets(tokens))
         for tok in tokens[1:]:
             if "=" in tok and tok.startswith("-"):
                 value = tok.split("=", 1)[1]
@@ -498,20 +520,37 @@ def analyze(command: str, family: str) -> CommandFacts:
     return facts
 
 
+_INTERPRETER_RE = re.compile(r"^(?:python[0-9.]*|py|pythonw)$")
+
+
 def _trace_out_targets(tokens: list[str]) -> list[str]:
-    """``sdlc_trace.py export --out FILE`` creates or overwrites FILE."""
+    """Output files of ``sdlc_trace.py export`` (or ``sdlc_hook.py traces export``): every ``--out`` value, also the
+    abbreviations argparse accepts (``--o``, ``--ou``) and repeated flags. Applies only when the command itself runs
+    the script, not when the script name is just an argument of another command."""
+    head = _base(tokens[0])
+    name = lambda t: t.replace("\\", "/").rsplit("/", 1)[-1].casefold()  # noqa: E731
+    if not (_INTERPRETER_RE.match(head) or name(tokens[0]).endswith(("sdlc_trace.py", "sdlc_hook.py"))):
+        return []
     for i, tok in enumerate(tokens):
-        if tok.replace("\\", "/").rsplit("/", 1)[-1].casefold().endswith("sdlc_trace.py"):
+        if name(tok).endswith(("sdlc_trace.py", "sdlc_hook.py")):
             rest = tokens[i + 1 :]
-            out = _flag_value(rest, "--out") if "export" in rest else None
-            return [out] if out else []
-    return []
+            break
+    else:
+        return []
+    if "export" not in rest:
+        return []
+    out: list[str] = []
+    for j, tok in enumerate(rest):
+        flag, eq, value = tok.partition("=")
+        if flag.startswith("--o") and "--out".startswith(flag):
+            if eq:
+                out.append(value)
+            elif j + 1 < len(rest):
+                out.append(rest[j + 1])
+    return [v for v in out if v]
 
 
 def _write_targets(tokens: list[str], family: str) -> list[str]:
-    extra = _trace_out_targets(tokens)
-    if extra:
-        return extra
     cmd = _base(tokens[0])
     args = tokens[1:]
     pos = _positional(args, family)
@@ -618,6 +657,9 @@ def dangerous_command_reasons(
     reasons: list[str] = []
     for name in sorted(facts.assignments & set(HUMAN_ONLY_OVERRIDES)):
         reasons.append(f"Agents may not set human-only override {name} inline - a human must export it in their own shell.")
+
+    for operator in facts.unreadable_redirects:
+        reasons.append(f"Redirect '{operator}' has no target the guard can read; write it as '{operator} <file>'.")
 
     for tokens in facts.segments:
         head = _base(tokens[0])

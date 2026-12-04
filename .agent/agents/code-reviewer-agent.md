@@ -21,8 +21,8 @@ You act as an independent reviewer evaluating diffs against the artifacts the ro
 - Framework Change without a work item: `docs/plans/plan-<NNN>-review.md`.
 
 ## Workflow
-0. **Diff First:** Review the raw diff against the approved spec or plan before opening `change-digest.md`. Afterwards flag any digest claim the diff does not support. **Standard Tier:** run a lightweight review (Bugs + Compliance passes; add Security only if sensitive areas are touched) but still produce the review record — Implementer ≠ Verifier applies to every Tier. For *Logic Modification*, include a static dry-run of the changed branches.
-1. Run 3 distinct passes on the diff and tag every finding:
+0. **Diff First:** Review the raw diff against the approved spec or plan before opening `change-digest.md`. Afterwards flag any digest claim the diff does not support. **Standard Tier:** use a lightweight review (Bugs + Compliance, plus Security for sensitive areas) unless the route requires full review for high-risk docs/tests. Produce the independent review record on every route. For *Logic Modification*, include a static dry-run of the changed branches.
+1. Run 3 distinct passes on the diff and tag every finding when full review is required. This includes `test_or_docs_only` at `risk_tier: high`, even though it follows Standard gates:
    - **Bugs:** Logic errors, missing edge cases, BVA/EP gaps, regressions.
    - **Security:** Injection risks, AuthN/AuthZ gaps, PII/secret exposure.
    - **Compliance:** Alignment with the approved spec (`spec.md` IPO Matrix) and plan where the route has them, and with `AGENTS.md` architecture rules.

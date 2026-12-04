@@ -30,6 +30,31 @@ HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
 
 
 class TestOrchestratorV1Hardening(unittest.TestCase):
+    def test_standard_checkpoint_persists_and_approval_cannot_change_pack(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs"
+            log = Path(tmp) / "events.jsonl"
+            service = OrchestratorService(ROOT, telemetry_log=log, runs_dir=runs)
+            reviewer = AuthenticatedActor("tech", frozenset({"tech_lead"}), frozenset({"team-a"}))
+            junior = AuthenticatedActor("po", frozenset({"po"}), frozenset({"team-a"}))
+            outsider = AuthenticatedActor("other", frozenset({"tech_lead"}), frozenset({"team-b"}))
+            run = service.start_run("test_or_docs_only", "Update readme", project_pack="ebmc", scope="team-a")
+            run_id = run["run_id"]
+            self.assertEqual(run["pending_gate"], "Plan Checkpoint")
+            self.assertEqual(run["stages_completed"], [])
+            resumed = OrchestratorService(ROOT, telemetry_log=log, runs_dir=runs)
+            for actor in (junior, outsider):
+                with self.assertRaises(AuthorizationError):
+                    resumed.approve_run_gate(run_id, actor.actor_id, "Plan Checkpoint", actor=actor)
+            with self.assertRaises(GateConflictError):
+                resumed.approve_run_gate(run_id, reviewer.actor_id, "Plan Checkpoint", actor=reviewer, project_pack="other")
+            self.assertEqual(resumed.get_run(run_id), run)
+            approved = resumed.approve_run_gate(run_id, reviewer.actor_id, "Plan Checkpoint", actor=reviewer)
+            self.assertEqual(approved["pending_gate"], "Gate 3: Release & Merge")
+            self.assertEqual(approved["gate_approvals"][0]["approver_id"], "tech")
+            with self.assertRaises(GateConflictError):
+                resumed.approve_run_gate(run_id, reviewer.actor_id, "Plan Checkpoint", actor=reviewer)
+
     def test_auth_gate_rbac_and_run_scope_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)

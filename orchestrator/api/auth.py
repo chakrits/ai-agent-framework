@@ -19,6 +19,7 @@ class AuthorizationError(PermissionError):
 
 
 GATE_REQUIRED_ROLES: dict[str, frozenset[str]] = {
+    "Plan Checkpoint": frozenset({"maintainer", "tech_lead", "admin"}),
     "Gate 1: Scope & Intent": frozenset({"po", "ba", "admin"}),
     "Gate 2: Architecture & Spec": frozenset({"sa", "tech_lead", "admin"}),
     "Gate 2: Fast-Track Spec": frozenset({"sa", "tech_lead", "admin"}),

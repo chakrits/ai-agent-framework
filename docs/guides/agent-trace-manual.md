@@ -28,6 +28,12 @@ Windows: ใช้ `py -3 scripts\sdlc_trace.py ...` · `export` ตัด path 
 
 ## 3. Event ที่บันทึก
 
+### ผูก Codex กับ checkout ของ Work Item
+
+Human รัน `sdlc_trace.py bind --session <full-id> --work-item <INT-id> --worktree <path> [--target <path>]` จาก terminal ให้ใช้ trace store เดียวกับที่ `list` พบ session ของ hook เลือกผ่าน `--dir` ก่อนคำสั่งย่อยเมื่อใช้ store แยก ตรวจว่า app path ตรงกับแผนก่อนระบุ `--target` และใช้ tool workdir ของ checkout นั้นโดยตรง
+
+หลังผูก scope แล้ว `summary --work-item <INT-id>` กับ `export` จะใช้ tag จาก checkout ที่ลงทะเบียน ผลของคำสั่งต้องจับคู่กับเหตุการณ์ก่อนรันใน session และ checkout เดียวกัน ถ้า hook ขาด workdir หรือ tool ID เหตุการณ์จะยังค้นได้ตาม session โดยไม่มี tag ของ Work Item ประวัติเก่ายังเก็บเหมือนเดิม และการผูก trace ไม่ถือเป็นการอนุมัติงาน
+
 | กลุ่ม | Claude Code | Codex |
 | :--- | :--- | :--- |
 | Session | SessionStart (มี `model`), SessionEnd | SessionStart, SessionEnd |

@@ -32,6 +32,31 @@ class FlakyOnceDevExecutor:
 
 
 class TestPhase4Orchestrator(unittest.TestCase):
+    def test_standard_route_gates_precede_authoring_and_high_docs_get_full_review(self) -> None:
+        for kind, risk, author in (
+            ("bug_fix", "low", "reproduce_oracle"),
+            ("bug_fix", "medium", "reproduce_oracle"),
+            ("config_data_change", "low", "apply_and_verify"),
+            ("config_data_change", "medium", "apply_and_verify"),
+            ("test_or_docs_only", "low", "author_tests_or_docs"),
+            ("test_or_docs_only", "medium", "author_tests_or_docs"),
+            ("test_or_docs_only", "high", "author_tests_or_docs"),
+        ):
+            with self.subTest(kind=kind, risk=risk):
+                plan = classify_and_route(kind, risk, "Isolated work")
+                runner = SDLCPipelineRunner(load_framework(ROOT))
+                state = runner.run(PipelineState("RUN-checkpoint", str(ROOT), "Isolated work", plan))
+                self.assertEqual(state.pending_gate, "Plan Checkpoint")
+                self.assertEqual(plan.stages[state.current_stage_index].stage_id, author)
+                self.assertNotIn(author, state.stage_outputs)
+                with self.assertRaises(ValueError):
+                    runner.approve_gate(state, "Gate 3: Release & Merge")
+                self.assertEqual(state.approved_gates, [])
+                state = runner.approve_gate(state, "Plan Checkpoint")
+                self.assertEqual(state.pending_gate, "Gate 3: Release & Merge")
+                if kind == "test_or_docs_only":
+                    self.assertEqual(plan.stages[-1].stage_id, "review_and_security" if risk == "high" else "lightweight_review")
+
     def test_loader_loads_canonical_core_and_optional_ebmc_pack(self) -> None:
         core = load_framework(ROOT)
         self.assertGreaterEqual(len(core.agents), 7)

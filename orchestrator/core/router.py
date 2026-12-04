@@ -45,6 +45,10 @@ class RouteStage:
     parallel: bool = False
     retry_on_fail: bool = False
     human_gate_after: str | None = None
+    human_gate_before: str | None = None
+
+
+PLAN_CHECKPOINT = "Plan Checkpoint"
 
 
 @dataclass(frozen=True)
@@ -123,7 +127,10 @@ def _stages_for(wtype: WorkType, risk: RiskTier) -> tuple[RouteStage, ...]:
             stages.append(RouteStage("impact_check", ("sa-architect-agent",), human_gate_after="Gate 2: Fast-Track Spec"))
         stages.extend(
             [
-                RouteStage("reproduce_oracle", ("qa-function-agent",)),
+                RouteStage(
+                    "reproduce_oracle", ("qa-function-agent",),
+                    human_gate_before=PLAN_CHECKPOINT if risk != RiskTier.HIGH else None,
+                ),
                 RouteStage("fix_and_verify", ("dev-coding-agent",), retry_on_fail=True),
                 review_stage,
             ]
@@ -133,14 +140,19 @@ def _stages_for(wtype: WorkType, risk: RiskTier) -> tuple[RouteStage, ...]:
     if wtype == WorkType.CONFIG_DATA_CHANGE:
         return (
             RouteStage("impact_check", ("sa-architect-agent",), human_gate_after="Gate 2: Change Plan" if risk == RiskTier.HIGH else None),
-            RouteStage("apply_and_verify", ("dev-coding-agent",), retry_on_fail=True),
+            RouteStage(
+                "apply_and_verify", ("dev-coding-agent",), retry_on_fail=True,
+                human_gate_before=PLAN_CHECKPOINT if risk != RiskTier.HIGH else None,
+            ),
             review_stage,
         )
 
     if wtype == WorkType.TEST_OR_DOCS_ONLY:
         return (
-            RouteStage("author_tests_or_docs", ("qa-function-agent",)),
-            RouteStage("lightweight_review", ("code-reviewer-agent",), human_gate_after="Gate 3: Release & Merge"),
+            RouteStage("author_tests_or_docs", ("qa-function-agent",), human_gate_before=PLAN_CHECKPOINT),
+            review_stage if risk == RiskTier.HIGH else RouteStage(
+                "lightweight_review", ("code-reviewer-agent",), human_gate_after="Gate 3: Release & Merge"
+            ),
         )
 
     # FRAMEWORK_CHANGE

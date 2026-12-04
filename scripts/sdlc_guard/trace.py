@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import platform_env, redact, trace_config, trace_state, version
+from . import platform_env, redact, trace_binding, trace_config, trace_state, version
 
 SCHEMA_VERSION = 1
 PLATFORMS = ("claude", "codex", "antigravity", "orchestrator")
@@ -356,7 +356,10 @@ def record(
         payload, platform=platform, env=env, repo_root=repo_root, decision=decision, hook_event=hook_event,
         level=eff["level"], tz_mode=eff["tz"], session_state=state, now=now,
     )
-    path = trace_root(repo_root, env) / event["ts"][:10] / f"{sid}.jsonl"
+    directory = trace_root(repo_root, env)
+    if platform == "codex":
+        trace_binding.apply(directory, event)
+    path = directory / event["ts"][:10] / f"{sid}.jsonl"
     line = json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
     _locked_append(path, line.encode("utf-8"))  # the event comes first: it must never be lost to a state-file problem
     updates = {
@@ -409,7 +412,10 @@ def maintenance(repo_root: str | Path, env: Mapping[str, str] | None = None) -> 
     env = os.environ if env is None else env
     state_dir = state_dir_for(repo_root, env)
     days = trace_config.effective(env, trace_config.load(trace_config.config_path(state_dir)))["retention_days"]
+    directory = trace_root(repo_root, env)
+    traces_removed = cleanup(directory, days)
+    trace_binding.cleanup(directory, (datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
     return {
-        "traces_removed": cleanup(trace_root(repo_root, env), days),
+        "traces_removed": traces_removed,
         "state_removed": trace_state.cleanup(state_dir, days),
     }

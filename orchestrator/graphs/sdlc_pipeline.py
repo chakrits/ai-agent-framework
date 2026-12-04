@@ -110,6 +110,7 @@ class PipelineState:
     stage_outputs: dict[str, list[AgentExecutionResult]] = field(default_factory=dict)
     attempts: dict[str, int] = field(default_factory=dict)
     error: str | None = None
+    project_pack: str | None = None
 
 
 class SDLCPipelineRunner:
@@ -134,6 +135,8 @@ class SDLCPipelineRunner:
 
         while state.current_stage_index < len(state.route_plan.stages):
             stage = state.route_plan.stages[state.current_stage_index]
+            if self._pause_at_gate(state, stage.human_gate_before, auto_approve_gates):
+                return state
             results = self._execute_stage_with_retry(stage, state)
             state.stage_outputs[stage.stage_id] = results
 
@@ -145,19 +148,24 @@ class SDLCPipelineRunner:
 
             state.current_stage_index += 1
 
-            if stage.human_gate_after and stage.human_gate_after not in state.approved_gates:
-                if auto_approve_gates:
-                    state.approved_gates.append(stage.human_gate_after)
-                    self._record_event(state.run_id, "gate_auto_approved", {"gate": stage.human_gate_after})
-                else:
-                    state.status = "waiting_human_gate"
-                    state.pending_gate = stage.human_gate_after
-                    self._record_event(state.run_id, "gate_paused", {"gate": stage.human_gate_after})
-                    return state
+            if self._pause_at_gate(state, stage.human_gate_after, auto_approve_gates):
+                return state
 
         state.status = "completed"
         self._record_event(state.run_id, "pipeline_completed", {"stages_executed": len(state.stage_outputs)})
         return state
+
+    def _pause_at_gate(self, state: PipelineState, gate: str | None, auto_approve: bool) -> bool:
+        if not gate or gate in state.approved_gates:
+            return False
+        if auto_approve:
+            state.approved_gates.append(gate)
+            self._record_event(state.run_id, "gate_auto_approved", {"gate": gate})
+            return False
+        state.status = "waiting_human_gate"
+        state.pending_gate = gate
+        self._record_event(state.run_id, "gate_paused", {"gate": gate})
+        return True
 
     def approve_gate(
         self,
@@ -169,6 +177,8 @@ class SDLCPipelineRunner:
         target_gate = gate_name or state.pending_gate
         if not target_gate:
             raise ValueError("No pending gate to approve")
+        if target_gate != state.pending_gate:
+            raise ValueError("Gate approval must match the pending gate")
         actor = approver_id.strip()
         if not actor:
             raise ValueError("approver_id must be a non-empty human identifier")

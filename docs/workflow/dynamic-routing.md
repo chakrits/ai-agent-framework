@@ -18,5 +18,7 @@ Tier and gate definitions live in [constitution.md](../operating-model/constitut
 
 ## Escalation Rules
 
+The Orchestrator pauses newly created Standard routes at the unnumbered Plan Checkpoint before the first authoring stage. The approver reviews the Plan Packet in chat or the PR/MR workflow. For older stored Standard routes, the operator checks that approval before resuming. A high-risk docs/tests route retains Standard gates and schedules full review.
+
 - If a **Low** risk task touches authentication, permissions, payment/financial calculations, or shared database schemas, **immediately escalate to High Risk** and apply the High-Risk gates (Gate 1/2 as the route requires, SA/Security review).
 - If requirements are ambiguous during Build, **stop coding** and route back to BA/PO or SA to update `intent.md` / `spec.md`.

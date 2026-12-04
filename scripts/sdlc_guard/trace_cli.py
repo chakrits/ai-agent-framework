@@ -24,7 +24,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import guard, trace, trace_config, trace_hooks
+from subprocess import SubprocessError
+
+from . import guard, trace, trace_binding, trace_config, trace_hooks
 
 HUMAN_ONLY_EXIT = 3
 
@@ -254,6 +256,18 @@ def _human_only(what: str) -> int:
     return HUMAN_ONLY_EXIT
 
 
+def cmd_bind(events: list[dict[str, Any]], args: argparse.Namespace, ctx: dict[str, Any]) -> int:
+    if not ctx["is_tty"]():
+        return _human_only("trace bind")
+    try:
+        trace_binding.register(ctx["trace_dir"], ctx["repo_root"], args.session, args.work_item, args.worktree, args.target)
+    except (OSError, ValueError, SubprocessError) as exc:
+        print(f"Trace binding failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Bound {args.work_item} to the selected checkout(s) for session {args.session}.")
+    return 0
+
+
 def _effective(ctx: dict[str, Any]) -> tuple[dict[str, Any], Path]:
     path = trace_config.config_path(ctx["state_dir"])
     return trace_config.effective(ctx["env"], trace_config.load(path), ctx["now"]), path
@@ -422,6 +436,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("show"); p.add_argument("session"); p.add_argument("--tool"); p.add_argument("--output", action="store_true"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("summary"); p.add_argument("--work-item"); p.add_argument("--session"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("export"); p.add_argument("--work-item", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("bind", help="Bind a Codex session to a work-item checkout (human only)")
+    p.add_argument("--session", required=True)
+    p.add_argument("--work-item", required=True)
+    p.add_argument("--worktree", type=Path, required=True)
+    p.add_argument("--target", type=Path)
     p = sub.add_parser("config", help="show or change trace settings")
     csub = p.add_subparsers(dest="action", required=True)
     c = csub.add_parser("show"); c.add_argument("--json", action="store_true")
@@ -455,6 +474,7 @@ def main(
         "now": now,
         "is_tty": is_tty or (lambda: bool(sys.stdin and sys.stdin.isatty())),
     }
-    handlers = {"list": cmd_list, "show": cmd_show, "summary": cmd_summary, "export": cmd_export, "config": cmd_config, "hooks": cmd_hooks}
+    handlers = {"list": cmd_list, "show": cmd_show, "summary": cmd_summary, "export": cmd_export,
+                "bind": cmd_bind, "config": cmd_config, "hooks": cmd_hooks}
     events = load_events(directory) if args.cmd in {"list", "show", "summary", "export"} else []
     return handlers[args.cmd](events, args, ctx)

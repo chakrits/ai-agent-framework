@@ -25,3 +25,11 @@ Map Risk Tier to governance Tier (Standard vs High-Risk) with the table in [cons
 2. Load only the active stage's **Agent Role** from `.agents/agents/`.
 3. Load only relevant **Skills** from `.agents/skills/` (and active Project Pack if applicable).
 4. Load the target **Template** from `docs/templates/`.
+
+## Step 4: Revalidate the route before changing files
+
+In the existing Plan Packet or work-item plan, record the work ID, target Git root, branch and HEAD, rule references, Work Type and Tier, most recent approval reference, and next stopping point. If a framework task also uses an app repository, record both checkouts. Read-only questions need only relevant context.
+
+Check this record at task entry, after resume or compaction, when changing checkouts, and when scope changes. Verify the actual Git root, branch, HEAD, and relevant working-tree changes before relying on earlier evidence. If scope or risk changes, return to the pre-build checkpoint required by the route. A checkout or session change does not extend approval.
+
+After compaction, complete this check before the first file change even if the host does not surface the hook reminder. Use the latest recorded approval and next stopping point to decide whether work can proceed.

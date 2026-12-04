@@ -406,6 +406,8 @@ def _trace_cli_reasons(tokens: list[str]) -> list[str]:
         rest = rest[1:] if "=" in rest[0] else rest[2:]
     if not rest:
         return []
+    if rest[0] == "bind":
+        return ["Trace checkout binding must be registered by a human in an interactive terminal."]
     if rest[0] == "config":
         action = rest[1] if len(rest) > 1 else ""
         if action in {"", "show"}:

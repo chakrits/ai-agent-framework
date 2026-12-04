@@ -144,6 +144,8 @@ def session_start(platform: str, stdin: str = "") -> int:
         print("{}")
     else:
         print(text)
+        if platform == "codex":
+            print("- Revalidate the active Plan Packet or work-item route record before continuing SDLC changes. See docs/workflow/core-bootloader.md.")
     return 0
 
 

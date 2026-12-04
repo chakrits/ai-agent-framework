@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-04 (PLAN-011 closeout)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-04 (PLAN-014 merge record)
 
 ## สถานะที่ใช้
 
@@ -110,6 +110,14 @@
 - [ ] **ข้อระดับ High ที่ยังเปิดอยู่และข้อ Medium ที่ Human รับไว้ชั่วคราว** (รายละเอียดไม่เผยแพร่ ดู review record) แผนติดตาม PLAN-013 (ร่าง)
 - [ ] Minor ที่เปิดอยู่ และการตรวจ MAJ-3 บน Windows
 
+### Governance Continuity (PLAN-014) — 🟡 Implemented
+
+> [แผนและหลักฐาน live](docs/plans/plan-014-governance-continuity.md) · [PR #23](https://github.com/chakrits/ai-agent-framework/pull/23) merge ที่ `74cd613` · [CI 6/6](https://github.com/chakrits/ai-agent-framework/actions/runs/47373337030)
+
+- [x] Codex ผูก trace กับ Git checkout ของ Work Item ได้ ทดสอบ pilot จริงหลัง resume และ manual compaction แล้ว ทั้งสองรอบกรอง checkout ควบคุมออกจาก summary และ export
+- [x] Orchestrator หยุด Standard route ที่ Plan Checkpoint ก่อน authoring รักษา project pack เดิมหลังอนุมัติ และใช้ full review สำหรับ docs/tests ความเสี่ยงสูง
+- [ ] เก็บ trace summary ของ INT เฉพาะ PLAN-014 และยืนยันการส่งคำเตือนหลัง compaction บน Codex Desktop ตาม [issue #22](https://github.com/chakrits/ai-agent-framework/issues/22)
+
 ### P6: Runtime Registry & Work Records — ⬜
 - [ ] `runtimes/registry.yaml` + `runtimes/<app>/runtime.yaml` (stack FE/BE/DB/Redis/API, คำสั่ง build/test/lint/run, env, ports, health)
 - [ ] `AGENTS.md` แยกต่อ runtime (ไฟล์ที่ใกล้ที่สุดมีผล) + `STATUS.md` + `CHANGELOG.md` + ADR — *ความคืบหน้า:* ที่เก็บ ADR อยู่ที่ `docs/adr/` แล้ว (PLAN-007) และมี [AGENTS.template.md](docs/templates/AGENTS.template.md) สำหรับ repo ปลายทาง
@@ -119,7 +127,7 @@
 ### P7: Agent Trace & Observability — ⬜
 - [x] Trace schema [`trace-event.schema.json`](docs/contracts/trace-event.schema.json) (operation ตาม OTel GenAI: `invoke_agent`, `execute_tool`) + `work_item`
 - [x] เขียน trace จาก hooks ของ Claude (SessionStart/End, UserPromptSubmit, Pre/PostToolUse, PostToolUseFailure, SubagentStart/Stop, Stop) และ Codex (`.codex/hooks.json` generated); เก็บใน `.sdlc/traces/` (local, redact secret, ตัด output, retention 30 วัน, lock ข้าม OS)
-- [x] CLI `scripts/sdlc_trace.py` (`list` / `show` / `summary` / `export`) — ยืนยันกับ event จริงของ Claude Code แล้ว; ยังไม่ได้ยืนยัน payload ของ Codex จริง
+- [x] CLI `scripts/sdlc_trace.py` (`list` / `show` / `summary` / `export`) — ยืนยันกับ event จริงของ Claude Code และตรวจการผูก checkout กับ summary/export ของ Codex ใน [PLAN-014 live pilot](docs/plans/plan-014-governance-continuity.md#live-codex-evidence--2026-12-04-07)
 - [x] Trace v1.1: field `model` / `effort` (+ที่มา), เวลาท้องถิ่นพร้อม offset (UTC+7 ตามเครื่อง, `SDLC_TRACE_TZ=utc` ได้), `prompt_id` / `turn_id` / `permission_mode`, event เพิ่ม (PermissionRequest/Denied, ConfigChange, InstructionsLoaded, StopFailure, PostModelSwitch, Compact, Notification, Task; Codex: PostModelRequest + token_usage, Interrupt) และ Tier 2 แบบ opt-in
 - [x] ควบคุม level: `off|info|debug` ผ่าน env > `.sdlc/trace.json`; agent ขอ `debug --for <=120m` ได้, การปิด/ถาวร/unset เป็น human-only (TTY + guard) และบันทึก `TraceConfigChange`
 - [x] คู่มือ [agent-trace-manual.md](docs/guides/agent-trace-manual.md), [monitoring guide](docs/guides/agent-trace-monitoring.md) + ตัวอย่าง Alloy/Filebeat/OTel Collector/OpenSearch template (**ยังไม่ได้ทดสอบกับ stack จริง**), skill `agent-trace`

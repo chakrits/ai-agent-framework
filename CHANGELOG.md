@@ -3,6 +3,19 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.5.0](https://github.com/chakrits/ai-agent-framework/compare/v0.4.0...v0.5.0) (2026-12-05)
+
+
+### Features
+
+* **governance:** implement PLAN-015 state-driven ADLC kernel, hook continuity, and 1-hop prompt ([ce60691](https://github.com/chakrits/ai-agent-framework/commit/ce60691cb1ce23ae7d52538d8774f657be296a06))
+* **governance:** PLAN-015 state-driven ADLC kernel, hook continuity, and 1-hop prompt ([cc90a43](https://github.com/chakrits/ai-agent-framework/commit/cc90a43011863d6d7a1136495570d13c6dda4e27))
+
+
+### Bug Fixes
+
+* **route:** use GetConsoleMode on Windows to reject NUL/DEVNULL as TTY ([7a67ad7](https://github.com/chakrits/ai-agent-framework/commit/7a67ad7d726322ee98e14780374dffd70a6be024))
+
 ## [0.4.0](https://github.com/chakrits/ai-agent-framework/compare/v0.3.3...v0.4.0) (2026-12-04)
 
 

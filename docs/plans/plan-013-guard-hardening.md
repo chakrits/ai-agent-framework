@@ -5,13 +5,18 @@ spec_ref: this document (Framework Spec, Gate 2)
 parent_plan: PLAN-011 (แผนติดตามของความเสี่ยงที่รับไว้ใน plan-011-review.md)
 owner: main agent session (design, test และเตรียม patch) / Human maintainer (Gate 2, apply protected patch, Gate 3)
 risk_tier: high
-status: approved_in_progress
+status: merged
+merged: 2026-12-05 21:29:02 +07 (PR #29, merge commit ecb660c)
+released_in: v0.5.1
+gate3_decision: pending
+risk_acceptance: recorded_in_section_16
 created: 2026-12-04 20:11:18 +07 (Asia/Bangkok)
 ---
 
 # PLAN-013 · Guard Hardening หลัง PLAN-011
 
 > **ห้าม push จนกว่ารีวิวบน commit ในเครื่องจะผ่าน (§5)** repository เป็น public และแผนนี้อธิบายจุดอ่อนที่ยังเปิดอยู่บน `main`
+> **บันทึกหลัง merge (2026-12-05 21:37:43 +07):** เงื่อนไขข้างบนไม่ได้เป็นไปตามที่เขียน Human ตัดสินรับความเสี่ยงและ push ก่อนที่รีวิวจะผ่าน (§16) และ merge PR #29 โดยตาราง Gate 3 ยัง `Pending` ดู §17
 > **Route:** Framework Change → Gate 2 → Implement (test-first) → code review + security re-audit บน commit ในเครื่อง → push → CI → Gate 3
 > **Branch / Worktree:** `fix/PLAN-013-guard-hardening` · `.worktrees/PLAN-013` (local เท่านั้น) · **Baseline:** `origin/main` `e3e2a92` (v0.3.3)
 
@@ -224,3 +229,48 @@ Revert change ของ PLAN-013 เป็นชุดเดียว ถ้า 
 - **การตัดสินของ Human:** ข้อความในแชต "ยอมรับความเสี่ยง push" ตอบข้อเสนอสองทาง (ทาง A: แก้เฉพาะเวลาและเอกสารในรอบ 7 หรือทาง B: ยอมรับความเสี่ยงแล้ว push) เลือกทาง B เมื่อ agent ระบุแล้วว่า S6-03 เป็น DoS ที่ PLAN-013 สร้างและเกณฑ์ตรวจรับข้อ 3 ไม่ผ่าน
 - **สถานะการรีวิว:** ผู้ตรวจอิสระยังไม่ได้ให้ verdict ที่ผ่าน (รอบ 6: `changes_requested` และ `blocked_security`) การ push นี้เป็นการยอมรับความเสี่ยงของ Human ไม่ใช่การรีวิวที่ผ่าน ตาราง Gate 3 ใน [plan-013-review.md](plan-013-review.md) ยังเป็น Pending ให้ Human กรอก
 - **งานติดตามที่ agent เสนอ (ยังไม่ได้เปิด):** (1) จำกัดความยาวของไดเรกทอรีที่ติดตามและย้ายการตรวจความยาวไปก่อน `detect_family` (S6-03, S6-04) (2) แกะ wrapper `bash -c` และนับ `--output` ของ git เป็นการเขียน (S6-02, S6-05) เลขแผนต้องตรวจก่อนใช้ เพราะ `main` มี PLAN-014 อยู่แล้ว
+
+## 17. Closeout (บันทึก 2026-12-05 21:37:43 +07, หลัง merge)
+
+| รายการ | ผล | หลักฐาน |
+| :--- | :--- | :--- |
+| Merge | Human maintainer merge ด้วย merge commit เมื่อ 2026-12-05 21:29:02 +07 เป็น `ecb660c` ที่ PR head `ce7fc2a` ตอน merge ตาราง Gate 3 ใน [review record](plan-013-review.md) ยัง `Pending` และ verdict ของผู้ตรวจอิสระรอบ 6 เป็น `changes_requested` (โค้ด) กับ `blocked_security` (security) การ merge ทำหลัง Human บันทึกการยอมรับความเสี่ยงใน §16 | [PR #29](https://github.com/chakrits/ai-agent-framework/pull/29) |
+| CI ที่ PR head `ce7fc2a` | ผ่าน 6/6 (ubuntu / macOS / Windows × py3.10 / 3.12) ชุดเต็ม 341 tests `OK (skipped=4)` ในสี่ job ที่อ่าน log (Windows py3.10 และ py3.12, ubuntu py3.12, macOS py3.12) job ที่เหลือผ่านตามสถานะของ run | [run 47530354433](https://github.com/chakrits/ai-agent-framework/actions/runs/47530354433) |
+| W5 บน Windows จริง | `TestLauncherCmdBehaviour.test_launcher_ignores_interpreter_named_files_in_current_directory` รันและผ่านบน Windows py3.10 และ py3.12 (บน macOS ถูกข้าม) เป็นครั้งแรกที่ยืนยัน W5 บนเครื่อง Windows จริง | [job Windows py3.10](https://github.com/chakrits/ai-agent-framework/actions/runs/47530354433/job/145705905037) |
+| CI บน `main` หลัง merge (`ecb660c`) | SDLC Framework Validation ผ่าน | [run 47530772717](https://github.com/chakrits/ai-agent-framework/actions/runs/47530772717) |
+| Release | `v0.5.1` มีรายการ `fix(guard): harden the SDLC guard (PLAN-013)` ที่ `ecb660c` | [release](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.5.1), [CHANGELOG](../../CHANGELOG.md) |
+| รวมกับ PLAN-015 | branch merge `main` ที่มี PLAN-015 ไว้ใน `ce7fc2a` (conflict ที่ `guard.py` กับ `policy.json` แก้โดยเก็บตรรกะ route และ `write_allow_globs` ของ main แล้วเติมของ PLAN-013) | commit `ce7fc2a` |
+| Independent review | 6 รอบ รอบสุดท้ายที่ `c1c8b57`: `changes_requested` และ `blocked_security` ไม่มีรอบที่ผ่านเต็ม `guard.py` ที่ merge กับ PLAN-015 ไม่ได้ผ่านผู้ตรวจอิสระ (มีเฉพาะ test และ fuzz ของ agent) | [review record](plan-013-review.md), §16 |
+| RCA และ postmortem | เขียนแล้ว | [plan-013-postmortem.md](plan-013-postmortem.md) |
+
+### สิ่งที่ยืนยันเพิ่มหลัง CI
+- W5 (`NoDefaultCurrentDirectoryInExePath` ใน `.cmd`) ทำงานตามที่ออกแบบบน Windows runner
+- ชุด test ผ่านบน Linux และ Python 3.10 / 3.12 ซึ่งก่อนหน้านี้ระบุว่ายังไม่ยืนยัน (ยังเป็นการยืนยันด้วย test ไม่ใช่การเทียบกับ shell จริง)
+
+### ผลต่างเชิงพฤติกรรมจากการรวมกับ PLAN-015 (ต้องทราบ)
+- การจับคู่ glob ของ main (`paths.py`) ทำให้ `*` ไม่ข้าม `/` ดังนั้น `scripts/*.py` ใน `ci_gate_globs` ของ `dev-coding-agent` (W6) ครอบเฉพาะไฟล์ตรงใน `scripts/` ไม่ครอบ path ซ้อนเหมือนก่อน merge
+- ตัวแปร `SDLC_ALLOW_PROTECTED_TOOLS=1` ยกเว้นการเขียน protected เฉพาะ role ที่ระบุ `human_override_env` ของตัวเอง (`main`) แต่ยังยกข้อจำกัด `write_allow_globs` และ route ให้ทุก role ตามการออกแบบของ PLAN-015
+
+### สถานะของความเสี่ยง 5 ข้อจาก PLAN-011
+| ข้อ | สถานะ |
+| :--- | :--- |
+| BLK-1 (guard ไม่ตามไดเรกทอรี และ role `main` เขียน protected ได้) | แก้ตามขอบเขต W1 และ W2 แต่ยังเลี่ยงได้ด้วย wrapper ที่ขึ้นต้นด้วย `bash -c` (S6-02 มีก่อน PLAN-013) และคำสั่ง `cd` ต่อกันทำให้ guard ช้าเกิน timeout ได้ (S6-03) |
+| MAJ-1 (โหลด module จาก bytecode cache) | แก้ตามขอบเขต W3 (ตรวจโดยผู้ตรวจรอบ 6) ช่องที่เหลือไม่กระทบ guard ปัจจุบัน (S2-06) |
+| MAJ-3 (`.cmd` หยิบไฟล์ในไดเรกทอรีปัจจุบัน) | แก้ตามขอบเขต W5 และยืนยันบน Windows CI แล้ว |
+| §8 ข้อ 3 (allow list กว้าง) | แคบลงตาม W4 ยังเหลือ `python3 -m unittest*`, `git diff*` ที่ไม่นับ `--output` เป็นการเขียน (S6-05) และ `run_evals.py --mode contract *` ที่รับ argument ที่เปลี่ยน mode ได้ (S2-02) |
+| SEC-M4 (ci_gate globs ขาด `scripts/*.py`) | แก้ตามขอบเขต W6 (ดูข้อสังเกตเรื่อง glob ข้างบน) |
+
+### สถานะของรายการค้าง
+| ข้อ | สถานะ |
+| :--- | :--- |
+| S6-03 (High): `cd` ต่อกันทำให้ guard ช้าและใช้หน่วยความจำเป็นกำลังสอง | **เปิดอยู่** เกิดตั้งแต่ W1 ไม่ใช่ regression ของรอบ 6 เกณฑ์ตรวจรับข้อ 3 ของ §15 ไม่ผ่าน ยังไม่ทราบว่า host ปล่อยคำสั่งต่อเมื่อ hook หมดเวลา 30 วินาที |
+| S6-01, S6-01b, M6-1 (High): การแก้ S5-01 ปิดไม่หมด | **เปิดอยู่** |
+| S6-02 (High): `bash -c '...'` ที่ขึ้นต้นคำสั่งทำให้ส่วนที่ตามมาไม่ถูกวิเคราะห์ และ R5-M4 | **เปิดอยู่** มีก่อน PLAN-013 |
+| S6-04, S6-05 (Medium), S6-06 (Low), และรายการเดิมใน §14 (S5-03 ถึง S5-06, S3-05, R3-m1 ถึง m3) | **เปิดอยู่** |
+| Minor อื่น (m6-1 ถึง m6-5 และ Minor ของรอบก่อน) | เปิดอยู่ |
+| CA-1 (เกณฑ์ monotonicity ใน template ของแผนที่แตะ guard) และ CA-3 (บางส่วน) ของ [postmortem](plan-013-postmortem.md) | ยังไม่ทำ / ทำบางส่วน |
+| ตาราง Gate 3 | ยัง `Pending` Human เป็นผู้กรอก |
+| การเทียบกับ bash, zsh, pwsh และ cmd จริง | ยังไม่ได้ทำ ทุกตัวเลขของรอบรีวิวเทียบกับ guard เวอร์ชันเก่า |
+| แผนติดตาม | **ยังไม่ได้เปิด** ข้อเสนอ: (1) จำกัดความยาวของไดเรกทอรีที่ติดตามและย้ายการตรวจความยาวไปก่อน `detect_family` (S6-03, S6-04) (2) แกะ wrapper `bash -c` และนับ `--output` ของ git เป็นการเขียน (S6-02, S6-05) เลขถัดไปที่ใช้ได้ต่อจาก PLAN-015 ต้องตรวจก่อนใช้ |
+
+การปิดงานนี้ไม่ใช่การ sign-off Gate 3 และไม่ได้ปิดข้อ High ที่ค้าง รายละเอียดของข้อที่เปิดอยู่ไม่เผยแพร่ในไฟล์นี้ (เก็บไว้ที่ที่เก็บส่วนตัวนอก Git)

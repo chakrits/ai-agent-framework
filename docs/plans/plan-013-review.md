@@ -177,6 +177,7 @@ verdict: blocked_security
 
 ## Gate 3 Human Sign-Off
 > หมายเหตุ: Human ยอมรับความเสี่ยงที่เปิดอยู่และ push branch นี้ (ดู [plan §16](plan-013-guard-hardening.md)) แต่ผู้ตรวจอิสระรอบ 6 ยังไม่ผ่าน (`changes_requested` และ `blocked_security`) ช่องด้านล่างให้ Human กรอกเอง
+> **หมายเหตุหลัง merge (บันทึกโดยผู้ปิดงาน ไม่ใช่การกรอกตาราง):** PR #29 ถูก merge เมื่อ 2026-12-05 21:29:02 +07 (`ecb660c`) ขณะตารางด้านล่างยัง `Pending` และ verdict ของผู้ตรวจอิสระรอบ 6 ยังไม่ผ่าน การยอมรับความเสี่ยงของ Human บันทึกที่ [plan §16](plan-013-guard-hardening.md) สถานะหลัง merge อยู่ที่ [plan §17](plan-013-guard-hardening.md)
 - **Reviewer:** `[Human Maintainer / Tech Lead]`
 - **Decision:** `Pending` (`Approved` / `Changes Requested`)
 - **Timestamp:** `Pending`

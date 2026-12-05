@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-04 (PLAN-014 merge record)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-05 (PLAN-015 closeout)
 
 ## สถานะที่ใช้
 
@@ -117,6 +117,14 @@
 - [x] Codex ผูก trace กับ Git checkout ของ Work Item ได้ ทดสอบ pilot จริงหลัง resume และ manual compaction แล้ว ทั้งสองรอบกรอง checkout ควบคุมออกจาก summary และ export
 - [x] Orchestrator หยุด Standard route ที่ Plan Checkpoint ก่อน authoring รักษา project pack เดิมหลังอนุมัติ และใช้ full review สำหรับ docs/tests ความเสี่ยงสูง
 - [ ] เก็บ trace summary ของ INT เฉพาะ PLAN-014 และยืนยันการส่งคำเตือนหลัง compaction บน Codex Desktop ตาม [issue #22](https://github.com/chakrits/ai-agent-framework/issues/22)
+
+### State-Driven ADLC Kernel & Continuity (PLAN-015) — ✅ Verified
+
+> [แผนและสเปก](docs/plans/plan-015-state-driven-adlc-kernel.md) · [ผลรีวิวอิสระ REV-015](docs/plans/plan-015-review.md) · [RCA & Postmortem](docs/handoff/2026-12-05-plan-015-postmortem.md) · [PR #27](https://github.com/chakrits/ai-agent-framework/pull/27) merge ที่ `cc90a43` · [CI 6/6](https://github.com/chakrits/ai-agent-framework/actions/runs/47528541205)
+
+- [x] **Wave 1 (`P0`):** รองรับ Antigravity 2.0 tools (`write_file`, `edit_file`, `read_file`) + `SessionStart` `injectSteps`, เพิ่ม `write_allow_globs` 6 specialist roles, `doctor.py` `workspace_sync`, และรองรับ `PLAN-xxx` ใน `scripts/worktree.py`
+- [x] **Wave 2 (`P1`):** เพิ่ม `.sdlc/active-route.json` (`active-route.schema.json`, human-TTY `scripts/sdlc_route.py` ใช้ Win32 `GetConsoleMode` ป้องกัน `NUL`/`DEVNULL` bypass บน Windows), `sdlc_hook.py context-sync` ฉีด `[sdlc-state]` capsule ข้าม `/compact` และ model switch, Stage-Aware `PreToolUse` gate, และ `PLAN-xxx` trace binding/schema parity
+- [x] **Wave 3 (`P2`):** ปรับ `AGENTS.md` เป็น 1-Hop Kernel (`92` บรรทัด ≤ `250`), เพิ่มกฎ `RCA → Solution → Postmortem`, และเพิ่ม `scripts/validate-pr-governance.py` บังคับ Change Digest ใน CI สำหรับ High-Risk / Framework PRs (CI matrix 6/6 ผ่านรวม `windows-latest`)
 
 ### P6: Runtime Registry & Work Records — ⬜
 - [ ] `runtimes/registry.yaml` + `runtimes/<app>/runtime.yaml` (stack FE/BE/DB/Redis/API, คำสั่ง build/test/lint/run, env, ports, health)

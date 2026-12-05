@@ -6,7 +6,8 @@ intent_ref: N/A (Framework / Process Change)
 spec_ref: this document (Framework Spec — Gate 2)
 tracking_issue: "#26"
 owner: main agent session (design & non-protected slices) / Human maintainer (Gate 2, protected-path commits, Gate 3)
-status: approved_in_progress
+status: merged
+merged: "2026-12-05 21:08:22 +07 (PR #27, merge commit cc90a43011863d6d7a1136495570d13c6dda4e27)"
 baseline_sha: 4dd44f54ec6fc737c3c6fea41dd9a967337573eb
 created: "2026-12-05 19:10:00 +07 (Asia/Bangkok)"
 ---
@@ -29,8 +30,8 @@ created: "2026-12-05 19:10:00 +07 (Asia/Bangkok)"
 | **Branch / HEAD** | `docs/PLAN-015-state-driven-adlc-kernel` @ `4dd44f54ec6fc737c3c6fea41dd9a967337573eb` |
 | **Work Type & Tier** | `framework_change` · **High-Risk (Framework)** |
 | **Rule References** | `AGENTS.md`, `docs/operating-model/constitution.md §1–§4`, `docs/workflow/core-bootloader.md`, `docs/adr/ADR-001-workspace-boundaries.md` |
-| **Latest Approval** | User approved Gate 2 on `2026-12-05 19:14:30 +07` ("อนุมัติ ทำงานตาม PLAN-015 ได้เลย") covering all 4 defaults in §9 |
-| **Next Stopping Point** | **Independent Review (`REV-015`) + Change Digest → Human Gate 3 / Maintainer Protected Commit** |
+| **Latest Approval** | Gate 2 (`2026-12-05 19:14:30 +07`); Gate 3 / PR [#27](https://github.com/chakrits/ai-agent-framework/pull/27) merged at `cc90a43` (`2026-12-05 21:08:22 +07`), [CI 6/6](https://github.com/chakrits/ai-agent-framework/actions/runs/47528541205) |
+| **Next Stopping Point** | **Closed out (PR #27 merged; tracking Issue #26 closed upon closeout merge)** |
 
 ---
 
@@ -236,4 +237,4 @@ created: "2026-12-05 19:10:00 +07 (Asia/Bangkok)"
 
 ---
 
-*Status: Gate 2 approved — implementation in progress in `.worktrees/PLAN-015`.*
+*Status: Merged into `main` via [PR #27](https://github.com/chakrits/ai-agent-framework/pull/27) (`cc90a43`) with [CI 6/6 passing](https://github.com/chakrits/ai-agent-framework/actions/runs/47528541205). See [REV-015](plan-015-review.md) and [RCA & Postmortem](../handoff/2026-12-05-plan-015-postmortem.md).*

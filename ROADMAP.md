@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-05 (PLAN-013 closeout)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-05 (PLAN-012 closeout)
 
 ## สถานะที่ใช้
 
@@ -27,7 +27,7 @@
 | P3 | Harness, Hooks & CI Evals | 🟠 | Validators, guard, evals | guard ใช้งานได้จริง (แก้ใน P5); evals ยังไม่ได้รัน agent จริง (ย้ายไป P10) |
 | P4 | Python Orchestrator & Stage 6 | 🟠 | Orchestrator + `bands.yaml` | ตอนนี้ dry-run เท่านั้น; ยังไม่อ่าน `bands.yaml`; ข้าม HITL gate ผ่าน API ได้ (แก้ใน P10) |
 | **P5** | **Hardening & Cross-Platform Baseline** | 🟡 | ให้ guardrail ใช้งานได้จริงบน Windows / macOS / Linux / WSL | CI matrix เขียวทั้ง 3 OS + ผ่าน checklist ยืนยันบน Windows |
-| P6 | Runtime Registry & Work Records | ⬜ | รองรับหลาย runtime + บันทึกการทำงาน | runtime ตัวอย่าง 2 ตัว + work item 1 ชุด ผ่าน validator |
+| P6 | Runtime Registry & Work Records | 🟡 | รองรับหลาย runtime + บันทึกการทำงาน | runtime ตัวอย่าง 2 ตัว + work item 1 ชุด ผ่าน validator |
 | P7 | Agent Trace & Observability | 🟡 | Trace จากทุก platform | trace จาก Claude + Codex ผ่าน schema validation และอ้างอิง `INT-xxx` ได้ |
 | P8 | Multi-Platform Parity | ⬜ | Codex / Antigravity / Gemini เท่าเทียมกัน | มีบันทึกการยืนยันต่อ platform และต่อเวอร์ชัน |
 | P9 | Real E2E Pilot | ⬜ | ทำ feature จริงข้าม FE + BE + DB | artifacts + ADR + CHANGELOG + trace ครบ, merge ผ่าน branch protection |
@@ -136,10 +136,11 @@
 - [x] **Wave 2 (`P1`):** เพิ่ม `.sdlc/active-route.json` (`active-route.schema.json`, human-TTY `scripts/sdlc_route.py` ใช้ Win32 `GetConsoleMode` ป้องกัน `NUL`/`DEVNULL` bypass บน Windows), `sdlc_hook.py context-sync` ฉีด `[sdlc-state]` capsule ข้าม `/compact` และ model switch, Stage-Aware `PreToolUse` gate, และ `PLAN-xxx` trace binding/schema parity
 - [x] **Wave 3 (`P2`):** ปรับ `AGENTS.md` เป็น 1-Hop Kernel (`92` บรรทัด ≤ `250`), เพิ่มกฎ `RCA → Solution → Postmortem`, และเพิ่ม `scripts/validate-pr-governance.py` บังคับ Change Digest ใน CI สำหรับ High-Risk / Framework PRs (CI matrix 6/6 ผ่านรวม `windows-latest`)
 
-### P6: Runtime Registry & Work Records — ⬜
-- [ ] `runtimes/registry.yaml` + `runtimes/<app>/runtime.yaml` (stack FE/BE/DB/Redis/API, คำสั่ง build/test/lint/run, env, ports, health)
+### P6: Runtime Registry & Work Records — 🟡 Implemented in part
+- [x] Pilot registry `registry/runtimes.json` และ Runtime Verifier สำหรับ checkout แยกใน `runtimes/<app>/` ตรวจหลักฐานจริงกับ INT-002 แล้ว [PLAN-012 closeout](docs/plans/plan-012-runtime-pilot-and-project-pack-binding.md#8-closeout) · [PR #33](https://github.com/chakrits/ai-agent-framework/pull/33)
+- [ ] Runtime metadata สำหรับ stack FE/BE/DB/Redis/API, คำสั่ง build/test/lint/run, env, ports และ health
 - [ ] `AGENTS.md` แยกต่อ runtime (ไฟล์ที่ใกล้ที่สุดมีผล) + `STATUS.md` + `CHANGELOG.md` + ADR — *ความคืบหน้า:* ที่เก็บ ADR อยู่ที่ `docs/adr/` แล้ว (PLAN-007) และมี [AGENTS.template.md](docs/templates/AGENTS.template.md) สำหรับ repo ปลายทาง
-- [ ] `work/INT-xxx/` เก็บ intent / spec / plan / tasks / test-report / REVIEW + `log.md` และ `work/index.yaml` — *ความคืบหน้า:* `work/INT-001/` + `work/index.yaml` มีแล้ว (รวม `change-digest.md`); ยังไม่มี `log.md`
+- [ ] `work/INT-xxx/` เก็บ intent / spec / plan / tasks / test-report / REVIEW + `log.md` และ `work/index.yaml` — *ความคืบหน้า:* ลงทะเบียน INT-001 และ INT-002 แล้ว พร้อม Change Digest และ trace summary; ยังไม่มี `log.md`
 - [ ] Validators: `validate-runtimes`, validator ของ intent / spec / review + แปลง contracts เป็น JSON Schema จริง
 
 ### P7: Agent Trace & Observability — ⬜

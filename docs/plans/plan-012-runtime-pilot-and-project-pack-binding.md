@@ -4,7 +4,7 @@ parent_plan: PLAN-010
 wave: 2
 work_type: framework_change
 risk_tier: high
-status: approved_in_progress
+status: merged
 baseline: 9ed1709cd0ce669c892339d83dfc9ca3a3f56b19
 ---
 
@@ -132,3 +132,14 @@ git diff --check
 - ระบุ contract ของ state เก่าและ state ที่เก็บ binding ไม่ครบ ให้ resume ใช้ pack/digest เดิมและหยุดเมื่อ pack หายหรือเปลี่ยนก่อน advance state
 - ระบุ `GET /runs/{run_id}` สำหรับ pack ID/digest ใน scope ที่ได้รับอนุญาต `GET /agents` สำหรับ effective skills และ HTTP 400 เมื่อ pack ID ผิดรูปแบบ ให้ approve คืน HTTP 409 เมื่อ pack ที่ผูกหายหรือ drift ทดสอบจริงใน `TestFastAPIHttpEndpoints` ที่ CI เรียก
 - ให้ G8 มี rollback, compatibility tests และ Gate 2/3 ของตัวเอง
+
+## 8. Closeout
+
+| รายการ | ผลและหลักฐาน |
+|---|---|
+| Integration | [PR #33](https://github.com/chakrits/ai-agent-framework/pull/33) merge เข้า `main` เมื่อ 2026-12-05 23:15:41 +07 ที่ `940496687da554de499863165505e737878d9472` จาก head `71bde74b563b1f51576f084b69b1922560231661` สนับสนุน [issue #13](https://github.com/chakrits/ai-agent-framework/issues/13) และเข้า release [v0.6.0](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.6.0) ผ่าน [PR #34](https://github.com/chakrits/ai-agent-framework/pull/34) |
+| CI | [Run 47540649209](https://github.com/chakrits/ai-agent-framework/actions/runs/47540649209) ผ่าน 6/6 jobs บน Ubuntu, macOS และ Windows สำหรับ Python 3.10/3.12 Windows ทั้งสอง jobs รัน 356 tests ผ่าน 352 ข้าม 4 และ `test_origin_uri_decodes_percent_encoding_once` ผ่านทั้ง [Python 3.10](https://github.com/chakrits/ai-agent-framework/actions/runs/47540649209/job/145737929280) และ [Python 3.12](https://github.com/chakrits/ai-agent-framework/actions/runs/47540649209/job/145737929324) |
+| Pilot evidence | ผู้ตรวจอิสระยืนยัน oracle `ec4a058` และ smoke test ของ app ที่ `7b7bbfd` ผ่าน 1/1 จาก checkout สะอาด Runtime Verifier ยืนยัน Git checkout และ SHA-256 ของหลักฐานตรงกัน Trace บันทึกการรัน smoke 1 คำสั่งเป็น 2 hook events [ผลตรวจ app](../../work/INT-002/evidence/independent-pilot-review.md) · [Runtime evidence](../../work/INT-002/evidence/runtime-evidence.json) · [Trace summary](../../work/INT-002/trace-summary.md) |
+| Gate 3 record | [Independent review](../../work/INT-002/REVIEW.md) ให้ผล `approved_for_human_gate` และยังบันทึก Human decision เป็น `Pending` ตรวจ GitHub แล้วไม่พบ review submission ของ PR #33 ให้ Maintainer บันทึกคำตัดสิน Gate 3 แยกจากหลักฐานการ merge; ลงทะเบียน INT-002 ใน `work/index.yaml` เป็น `pending_gate_3` ตามเอกสารที่มีอยู่ |
+
+งานที่ส่งแล้วครอบคลุม host-only Runtime Verifier และ HTML pilot ตาม ADR-001 เพิ่มหลักฐานให้ Roadmap P6 โดยใช้ `registry/runtimes.json` และ work item หนึ่งชุดที่ตรวจได้จริง เป้าหมาย P9 ยังเปิดอยู่ เพราะหลักฐานนี้ครอบคลุม smoke test ของหน้า HTML หน้าเดียว ส่วน G8, การ build, deploy และงานหลาย runtime ยังอยู่ในขอบเขตแยกตามแผน

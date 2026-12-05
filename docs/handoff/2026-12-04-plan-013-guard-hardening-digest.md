@@ -32,7 +32,7 @@ python3 -m unittest tests.test_guard_hardening tests.test_import_isolation -v
 ```
 
 ## 5. หลักฐานอ้างอิงที่ตรวจผ่านแล้ว (Verified Evidence)
-- **Specs / Review:** [PLAN-013](../plans/plan-013-guard-hardening.md) · การรีวิวอิสระรอบ 1 ที่ `66c8a0f` ได้ `blocked_security` (regression ของ W1), รอบ 2 ที่ `191ce0f` ได้ `approved_for_human_gate` (โค้ด) และ `approved_with_conditions` (security), รอบ 3 แก้ S2-01, S2-04, S2-08 และถ้อยคำเอกสาร (ดู §12 ของแผน) แก้ในรอบ 2 ยังรอรีวิวซ้ำ
+- **Specs / Review:** [PLAN-013](../plans/plan-013-guard-hardening.md) · การรีวิวอิสระรอบ 1 ที่ `66c8a0f` ได้ `blocked_security` (regression ของ W1), รอบ 2 ที่ `191ce0f` ได้ `approved_for_human_gate` (โค้ด) และ `approved_with_conditions` (security), รอบ 3 แก้ S2-01, S2-04, S2-08 และถ้อยคำเอกสาร (ดู §12 ของแผน), รอบ 4 และ 5 แก้ regression ของ parser, รอบ 6 (`c1c8b57`) ได้ `blocked_security` และ `changes_requested` Human ยอมรับความเสี่ยงที่เปิดอยู่แล้ว push (ดู §16 ของแผนและ [postmortem](../plans/plan-013-postmortem.md)) แก้ในรอบ 2 ยังรอรีวิวซ้ำ
 - **บนโค้ดก่อนแก้ (`e3e2a92`):** test ใหม่ fail 47 กรณีย่อย
 - **หลังแก้ บนสำเนาที่ apply patch (macOS):** unit test 289 ตัวผ่าน (skipped=4) บน Python 3.14.10 และ 3.11.18, contract eval 10/10, validator ผ่าน
 - **ยังไม่ยืนยัน:** Windows, Linux, Python 3.10/3.12 (รอ CI) และการทดลองของ W5 บน Windows

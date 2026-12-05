@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.6.0](https://github.com/chakrits/ai-agent-framework/compare/v0.5.1...v0.6.0) (2026-12-05)
+
+
+### Features
+
+* verify runtime smoke evidence for the Webapp pilot ([71bde74](https://github.com/chakrits/ai-agent-framework/commit/71bde74b563b1f51576f084b69b1922560231661))
+* verify runtime smoke evidence for the Webapp pilot (PLAN-012) ([9404966](https://github.com/chakrits/ai-agent-framework/commit/940496687da554de499863165505e737878d9472))
+
 ## [0.5.1](https://github.com/chakrits/ai-agent-framework/compare/v0.5.0...v0.5.1) (2026-12-05)
 
 

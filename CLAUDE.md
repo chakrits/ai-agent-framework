@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read and follow [AGENTS.md](AGENTS.md) as the canonical repository instruction map.
+- Read and follow [AGENTS.md](AGENTS.md) as the 1-hop repository kernel (hooks auto-sync active route state on `SessionStart` and `UserPromptSubmit`).
 
 ## Claude Code Specific Notes
 - Load specialist roles from `.claude/agents/` (mirrored from `.agents/agents/`).

@@ -740,6 +740,8 @@ def _trace_cli_reasons(tokens: list[str]) -> list[str]:
         rest = rest[1:] if "=" in rest[0] else rest[2:]
     if not rest:
         return []
+    if rest[0] == "bind":
+        return ["Trace checkout binding must be registered by a human in an interactive terminal."]
     if rest[0] == "config":
         action = rest[1] if len(rest) > 1 else ""
         if action in {"", "show"}:
@@ -756,6 +758,25 @@ def _trace_cli_reasons(tokens: list[str]) -> list[str]:
         return [_TRACE_CLI_MSG]
     if rest[0] == "hooks" and len(rest) > 1 and rest[1] in {"enable", "disable"}:
         return [_TRACE_CLI_MSG]
+    return []
+
+
+_ROUTE_CLI_MSG = "Mutating active route via scripts/sdlc_route.py (init/approve/stage/clear) requires a human in an interactive terminal."
+
+
+def _route_cli_reasons(tokens: list[str]) -> list[str]:
+    """Block agents from mutating .sdlc/active-route.json via scripts/sdlc_route.py (only 'show' is allowed)."""
+    rest: list[str] | None = None
+    for i, tok in enumerate(tokens):
+        name = tok.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        if name.endswith("sdlc_route.py"):
+            rest = tokens[i + 1 :]
+            break
+    if rest is None:
+        return []
+    for tok in rest:
+        if tok in {"init", "approve", "stage", "clear"}:
+            return [_ROUTE_CLI_MSG]
     return []
 
 
@@ -777,6 +798,7 @@ def dangerous_command_reasons(
         head = _base(tokens[0])
         joined = " ".join(tokens)
         reasons.extend(_trace_cli_reasons(tokens))
+        reasons.extend(_route_cli_reasons(tokens))
         if head == "git":
             sub = _git_subcommand(tokens[1:])
             if sub:

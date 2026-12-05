@@ -72,7 +72,7 @@ def render_claude_settings() -> dict[str, Any]:
     """The complete, generated .claude/settings.json (do not edit by hand; run scripts/sync-adapters.py --sync)."""
     hooks: dict[str, Any] = {
         "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [claude_handler("session-start", timeout=30)]}],
-        "UserPromptSubmit": [claude_trace_entry("UserPromptSubmit")],
+        "UserPromptSubmit": [claude_trace_entry("UserPromptSubmit"), {"hooks": [claude_handler("context-sync", timeout=10)]}],
         "PreToolUse": [{
             "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|Read",
             "hooks": [claude_handler("pretooluse", timeout=30)],
@@ -86,7 +86,10 @@ def render_claude_settings() -> dict[str, Any]:
 
 
 AGY_COMMAND = 'sh "$(git rev-parse --show-toplevel)/scripts/bin/sdlc-hook" {sub} --platform antigravity'
-AGY_TOOL_MATCHER = "run_command|write_to_file|replace_file_content|multi_replace_file_content|view_file"
+AGY_TOOL_MATCHER = (
+    "run_command|write_file|edit_file|read_file|"
+    "write_to_file|replace_file_content|multi_replace_file_content|view_file"
+)
 
 
 def render_agy_hooks() -> dict[str, Any]:
@@ -98,8 +101,14 @@ def render_agy_hooks() -> dict[str, Any]:
     return {
         "sdlc-guard": {
             "SessionStart": [cmd("session-start", timeout=30)],
+            "PreInvocation": [cmd("context-sync", timeout=10)],
             "PreToolUse": [{"matcher": AGY_TOOL_MATCHER, "hooks": [cmd("pretooluse", timeout=30)]}],
-            "PostToolUse": [{"matcher": "run_command|write_to_file|replace_file_content|multi_replace_file_content", "hooks": [cmd("trace", timeout=10)]}],
+            "PostToolUse": [
+                {
+                    "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+                    "hooks": [cmd("trace", timeout=10)],
+                }
+            ],
             "Stop": [cmd("trace", timeout=10)],
         }
     }

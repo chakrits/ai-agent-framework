@@ -174,11 +174,18 @@ class TestRuleScope(unittest.TestCase):
         self.assertEqual(rel, ".worktrees/X")
 
     def test_roles_missing_from_the_policy_follow_the_default_role(self) -> None:
-        for role in ("general-purpose", "code-reviewer-agent", "qa-function-agent", "Explore", "myplugin:some-agent"):
+        for role in ("general-purpose", "Explore", "myplugin:some-agent"):
             with self.subTest(role=role):
                 self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role).allowed)
                 self.assertTrue(decide_write("docs/plans/plan-999.md", role).allowed)
                 self.assertTrue(decide_write("scripts/sdlc_guard/guard.py", role, env={"SDLC_ALLOW_PROTECTED_TOOLS": "1"}).allowed)
+
+    def test_roles_listed_in_the_policy_keep_their_own_rules(self) -> None:
+        # PLAN-015 lists the specialist agents with their own write scopes; they do not fall back to the default role.
+        for role in ("code-reviewer-agent", "qa-function-agent"):
+            with self.subTest(role=role):
+                self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role).allowed)
+                self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role, env={"SDLC_ALLOW_PROTECTED_TOOLS": "1"}).allowed)
 
 
 class TestRoleRules(unittest.TestCase):

@@ -10,7 +10,7 @@ from typing import Any
 
 from orchestrator.api.auth import AuthenticatedActor, authorize_gate, authorize_run_scope
 from orchestrator.core.loader import FrameworkBundle, load_framework
-from orchestrator.core.router import classify_and_route
+from orchestrator.core.router import PLAN_CHECKPOINT, classify_and_route
 from orchestrator.core.state_store import FileStateStore
 from orchestrator.graphs.sdlc_pipeline import DryRunExecutor, PipelineState, SDLCPipelineRunner
 from orchestrator.telemetry.bands import draft_incident_intent, evaluate_control_band, load_bands_config
@@ -99,6 +99,7 @@ class OrchestratorService:
             route_plan=plan,
             scope=clean_scope,
             owner_actor_id=actor.actor_id if actor is not None else "",
+            project_pack=project_pack,
         )
         with self.state_store.locked(run_id):
             runner = SDLCPipelineRunner(bundle=bundle, executor=DryRunExecutor(), tracker=self.tracker)
@@ -130,6 +131,10 @@ class OrchestratorService:
             else:
                 verified_approver = approver_id
 
+            if any(stage.human_gate_before == PLAN_CHECKPOINT for stage in state.route_plan.stages):
+                if project_pack is not None and project_pack != state.project_pack:
+                    raise GateConflictError("Project pack must match the Standard run's original selection")
+                project_pack = state.project_pack
             bundle = self.get_bundle(project_pack=project_pack)
             runner = SDLCPipelineRunner(bundle=bundle, executor=DryRunExecutor(), tracker=self.tracker)
             state = runner.approve_gate(state, gate_name=state.pending_gate, approver_id=verified_approver)

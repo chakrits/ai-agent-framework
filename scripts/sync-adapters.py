@@ -146,7 +146,7 @@ def render_codex_hooks() -> str:
             "differences between cmd.exe and PowerShell). Trust these hooks with /hooks after review."
         ),
         "hooks": {
-            "SessionStart": [{"matcher": "startup|resume|clear", "hooks": [_codex_handler("session-start", 30)]}],
+            "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [_codex_handler("session-start", 30)]}],
             "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [_codex_handler("pretooluse", 30)]}],
             **_codex_trace_events(),
         },

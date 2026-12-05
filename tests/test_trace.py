@@ -13,6 +13,7 @@ import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,90 @@ class TraceCase(unittest.TestCase):
 
     def record(self, payload: dict, **kw) -> Path | None:
         return trace.record(payload, platform=kw.pop("platform", "claude"), repo_root=str(ROOT), env=self.env, **kw)
+
+
+class TestCheckoutBinding(TraceCase):
+    def test_scoped_trace_matches_checkout_and_paired_tool_only(self) -> None:
+        root = Path(self.tmp.name) / "framework"
+        worktree = root / ".worktrees" / "pilot space"
+        app = worktree / "runtimes" / "webapp"
+        other_worktree = root / ".worktrees" / "other"
+        other = worktree / "runtimes" / "unregistered"
+
+        def git(cwd, *args):
+            subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+
+        root.mkdir()
+        git(root, "init")
+        git(root, "-c", "user.name=Trace Test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(root / "no-hooks"),
+            "commit", "--allow-empty", "-m", "root")
+        git(root, "worktree", "add", "-b", "pilot", str(worktree))
+        git(root, "worktree", "add", "-b", "other", str(other_worktree))
+        for checkout, item in ((worktree, "INT-002"), (other_worktree, "INT-003")):
+            plan = checkout / "work" / item / "plan.md"
+            plan.parent.mkdir(parents=True)
+            plan.write_text("# Plan\n", encoding="utf-8")
+        for checkout in (app, other):
+            checkout.mkdir(parents=True)
+            git(checkout, "init")
+
+        env = {**self.env, "SDLC_WORK_ITEM": "INT-999"}
+
+        def event(hook, cwd, tool_id):
+            payload = post_payload(
+                session="scoped-session", cwd=str(cwd), tool_use_id=tool_id, hook_event_name=hook,
+                tool_input={"command": f"sentinel-{tool_id}"},
+            )
+            trace.record(payload, platform="codex", repo_root=root, env=env)
+
+        event("SessionStart", root, "")
+        bind = ["bind", "--session", "scoped-session", "--work-item", "INT-002", "--worktree", str(worktree), "--target", str(app)]
+        self.assertEqual(trace_cli.main(bind, trace_dir=self.dir, repo_root=root, is_tty=lambda: True), 0)
+        def repeat_binding(_):
+            return trace_cli.main(bind, trace_dir=self.dir, repo_root=root, is_tty=lambda: True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(repeat_binding, range(2))), [0, 0])
+        self.assertNotEqual(trace_cli.main(bind, trace_dir=self.dir, repo_root=root, is_tty=lambda: False), 0)
+        self.assertEqual(trace_cli.main(
+            ["bind", "--session", "scoped-session", "--work-item", "INT-003", "--worktree", str(other_worktree)],
+            trace_dir=self.dir, repo_root=root, is_tty=lambda: True,
+        ), 0)
+        for checkout, tool_id in ((root, "base"), (app, "app"), (other, "nested"),
+                                  (other_worktree, "other")):
+            event("PreToolUse", checkout, tool_id)
+            event("PostToolUse", checkout, tool_id)
+        event("SessionStart", root, "")
+        event("PreToolUse", worktree, "worktree")
+        event("PostToolUse", app, "worktree")
+        event("PostToolUse", worktree, "worktree")
+        event("PostToolUse", app, "unpaired")
+        event("PreToolUse", app, "")
+        self.assertEqual(
+            sorted(e["tool_use_id"] for e in self.events() if e.get("work_item") == "INT-002"),
+            ["app", "app", "worktree", "worktree"],
+        )
+        self.assertEqual([e["tool_use_id"] for e in self.events() if e.get("work_item") == "INT-003"],
+                         ["other", "other"])
+        report = Path(self.tmp.name) / "report.md"
+        self.assertEqual(trace_cli.main(
+            ["export", "--work-item", "INT-002", "--out", str(report)], trace_dir=self.dir, repo_root=root
+        ), 0)
+        content = report.read_text(encoding="utf-8")
+        self.assertIn("sentinel-app", content)
+        for excluded in ("base", "nested", "other", "unpaired"):
+            self.assertNotIn(f"sentinel-{excluded}", content)
+        (app / ".git").rename(app / ".git-old")
+        git(app, "init")
+        event("PreToolUse", app, "replacement")
+        event("PostToolUse", app, "replacement")
+        self.assertTrue(all("work_item" not in e for e in self.events() if e.get("tool_use_id") == "replacement"))
+        bindings = next((self.dir.parent / "trace-bindings").glob("*/scoped-session/checkouts.json"))
+        bindings.write_text("[]", encoding="utf-8")
+        self.assertEqual(trace_cli.main(bind, trace_dir=self.dir, repo_root=root, is_tty=lambda: True), 1)
+        event("PreToolUse", worktree, "corrupt")
+        self.assertTrue(all("work_item" not in e for e in self.events() if e.get("tool_use_id") == "corrupt"))
 
 
 class TestLevels(TraceCase):

@@ -125,20 +125,44 @@ def to_repo_relative(
     return None, canon
 
 
+def _glob_to_regex(pat: str) -> re.Pattern[str]:
+    """Compile a segment-aware glob pattern (`*` excludes '/', `**` spans segments)."""
+    i = 0
+    parts: list[str] = ["^"]
+    n = len(pat)
+    while i < n:
+        if pat.startswith("**/", i):
+            parts.append("(?:.+/)?")
+            i += 3
+        elif pat.startswith("/**", i) and i + 3 == n:
+            parts.append("(?:/.*)?")
+            i += 3
+        elif pat.startswith("**", i):
+            parts.append(".*")
+            i += 2
+        elif pat[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(pat[i]))
+            i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
 def _match_one(path_fold: str, pattern: str) -> bool:
     pat = pattern.replace("\\", "/").casefold()
     if "/" not in pat:
         # Bare patterns (".env", "*.pem") match any path segment's basename.
         return fnmatch.fnmatchcase(posixpath.basename(path_fold), pat)
-    if fnmatch.fnmatchcase(path_fold, pat):
+    if _glob_to_regex(pat).match(path_fold):
         return True
-    if pat.startswith("**/"):
-        tail = pat[3:]
-        if fnmatch.fnmatchcase(path_fold, tail) or fnmatch.fnmatchcase(path_fold, "*/" + tail):
-            return True
-    if pat.endswith("/**"):
-        head = pat[:-3]
-        if path_fold == head:
+    if pat.startswith("**/") and pat.endswith("/**"):
+        head = pat[3:-3]
+        if head and (path_fold == head or path_fold.endswith("/" + head)):
             return True
     return False
 

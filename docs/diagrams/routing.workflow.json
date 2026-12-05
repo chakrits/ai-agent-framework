@@ -40,7 +40,7 @@
         "Standard: Plan Checkpoint, Gate 3",
         "Feature or API/schema (always High-Risk): Gate 1, 2, 3",
         "High-Risk bug fix or config, and Framework: Gate 2, 3",
-        "Orchestrator adds security audit at medium/high risk, never for test/docs-only"
+        "High-risk docs/tests use full review with Standard gates"
       ]
     },
     {
@@ -56,7 +56,7 @@
       "title": "Not machine-enforced",
       "items": [
         "Router escalates only on keywords and two low-risk cases",
-        "Orchestrator does not pause for the Standard Plan Checkpoint",
+        "Humans verify the external Plan Packet before approving",
         "Admin can merge without green checks (used for Release PRs)"
       ]
     }

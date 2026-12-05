@@ -105,6 +105,9 @@ class TestGlobMatching(unittest.TestCase):
     def test_directory_glob(self) -> None:
         self.assertTrue(paths.matches("docs/contracts/intent.schema.yaml", ["docs/contracts/**"]))
         self.assertFalse(paths.matches("docs/contracts-old.md", ["docs/contracts/**"]))
+        self.assertTrue(paths.matches(".ssh", ["**/.ssh/**"]))
+        self.assertTrue(paths.matches("home/u/.ssh", ["**/.ssh/**"]))
+        self.assertFalse(paths.matches("work/a/b/intent.md", ["work/*/intent.md"]))
 
 
 if __name__ == "__main__":

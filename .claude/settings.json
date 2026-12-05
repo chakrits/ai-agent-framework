@@ -80,6 +80,15 @@
             "async": true
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/bin/sdlc-hook\" context-sync --platform claude",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreToolUse": [

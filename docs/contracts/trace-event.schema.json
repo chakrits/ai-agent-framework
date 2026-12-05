@@ -28,7 +28,7 @@
     "mcp_server": { "type": "string" },
     "cwd": { "type": "string" },
     "git_branch": { "type": "string" },
-    "work_item": { "type": "string", "pattern": "^INT-[0-9]{3,}$" },
+    "work_item": { "type": "string", "pattern": "^(?:INT|PLAN)-[0-9]{3,}$" },
     "prompt_id": { "type": "string", "description": "Claude Code prompt id; matches `prompt.id` in Claude Code OpenTelemetry events" },
     "turn_id": { "type": "string", "description": "Codex turn id" },
     "permission_mode": { "type": "string", "description": "default, plan, acceptEdits, auto, dontAsk or bypassPermissions" },

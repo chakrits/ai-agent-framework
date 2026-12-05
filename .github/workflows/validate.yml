@@ -21,6 +21,8 @@ jobs:
         shell: bash  # Git Bash on Windows (the same shell Claude Code hooks and git hooks use there)
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -51,6 +53,16 @@ jobs:
           for f in docs/handoff/*-digest.md work/INT-*/change-digest.md; do
             python scripts/validate_work_item.py --digest-file "$f"
           done
+
+      - name: Enforce Change Digest on High-Risk / Framework PRs
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_ACTOR: ${{ github.actor }}
+        run: |
+          git fetch --no-tags origin "$PR_BASE_REF"
+          python scripts/validate-pr-governance.py --base "origin/$PR_BASE_REF" --head HEAD --branch "$PR_HEAD_REF" --actor "$PR_ACTOR"
 
       - name: Run harness unit tests
         run: python -m unittest discover -s tests -v

@@ -113,6 +113,7 @@ class FileStateStore:
             "task_summary": state.task_summary,
             "scope": state.scope,
             "owner_actor_id": state.owner_actor_id,
+            "project_pack": state.project_pack,
             "route_plan": {
                 "work_type": state.route_plan.work_type.value,
                 "risk_tier": state.route_plan.risk_tier.value,
@@ -142,6 +143,7 @@ class FileStateStore:
                 parallel=bool(s.get("parallel", False)),
                 retry_on_fail=bool(s.get("retry_on_fail", False)),
                 human_gate_after=s.get("human_gate_after"),
+                human_gate_before=s.get("human_gate_before"),
             )
             for s in rp_raw["stages"]
         )
@@ -171,4 +173,5 @@ class FileStateStore:
             stage_outputs=outputs,
             attempts=dict(data.get("attempts", {})),
             error=data.get("error"),
+            project_pack=data.get("project_pack"),
         )

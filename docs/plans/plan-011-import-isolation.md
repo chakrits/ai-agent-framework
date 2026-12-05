@@ -3,7 +3,10 @@ plan_id: PLAN-011
 intent_ref: N/A (Framework Change · security fix)
 spec_ref: this document (Framework Spec, Gate 2)
 owner: main agent session (design และเตรียม patch) / Human maintainer (Gate 2, apply protected patch, Gate 3)
-status: implemented_pending_rereview
+status: merged
+merged: 2026-11-27 21:16:26 +07 (PR #19, merge commit a090409)
+released_in: v0.3.3
+gate3_risk_confirmation: recorded 2026-12-04 20:04:16 +07
 created: 2026-11-27 18:55:13 +07 (Asia/Bangkok)
 ---
 
@@ -158,3 +161,27 @@ Revert change ของ PLAN-011 เป็นชุดเดียว (launcher,
 - **M1:** test ของ bytecode cache ครอบคลุมจุดโหลด module ไฟล์เดียวครบ 7 จุด ทดลองถอยกลับทีละจุดในสำเนาชั่วคราว test fail ทั้ง 7
 - **MAJ-2:** ปรับข้อความ §1, §4.1 (3), §4.2, §6 และ §9
 - **ยังเปิด:** Minor m1, m3–m7, m9 และ Minor ของ security audit ให้ประเมินในแผนถัดไป
+
+## 12. Closeout (บันทึก 2026-12-04 19:52:57 +07, หลัง merge)
+
+| รายการ | ผล | หลักฐาน |
+| :--- | :--- | :--- |
+| Merge | Human maintainer merge ด้วย merge commit เมื่อ 2026-11-27 21:16:26 +07 โดย PR ไม่มี review และตารางยืนยันการรับความเสี่ยงใน [review record](plan-011-review.md) ยัง `Pending` การ merge **ไม่ใช่** การกรอกตารางนั้น | [PR #19](https://github.com/chakrits/ai-agent-framework/pull/19) (`a090409`) |
+| CI ที่ PR head `d9f1b67` | ผ่าน 6/6 (ubuntu / macOS / Windows × py3.10 / 3.12) | [run 46013912563](https://github.com/chakrits/ai-agent-framework/actions/runs/46013912563) |
+| Test ใหม่บน Windows | log ของ Windows py3.10 แสดง test จาก `tests/test_import_isolation.py` (รวมกรณีไฟล์ทดสอบและ bytecode) ผ่าน และชุดทั้งหมด 259 tests `OK (skipped=3)` บน Windows py3.10 และ py3.12 | log ของ job `windows-latest` ใน run เดียวกัน |
+| Launcher smoke บน Windows | step ของ `sdlc-hook.cmd` ใน workflow ผ่านทั้งสอง job (job สำเร็จ) | run เดียวกัน |
+| CI บน `main` หลัง merge (`a090409`) | ผ่าน | [run 46014434660](https://github.com/chakrits/ai-agent-framework/actions/runs/46014434660), [run 46014434662](https://github.com/chakrits/ai-agent-framework/actions/runs/46014434662) |
+| Release | `v0.3.3` เผยแพร่ 2026-12-04 19:45:41 +07 ([release](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.3.3)) CHANGELOG แสดงรายการ fix ซ้ำสองบรรทัดเพราะมีสอง commit ที่ใช้ข้อความเดียวกัน | [PR #20](https://github.com/chakrits/ai-agent-framework/pull/20) (merge `e3e2a92` 2026-12-04 19:45:30 +07) |
+| Independent review | รอบที่ 2 ที่ `535fa73`: `approved_for_human_gate` แบบมีเงื่อนไข (code review: Blocker 0 / Major 0 / Minor 8; security: ไม่มี Blocker หรือ Major ที่รอการตัดสิน โดยอาศัย §11) | [plan-011-review.md](plan-011-review.md) |
+
+### สถานะของรายการค้าง
+| ข้อ | สถานะ |
+| :--- | :--- |
+| SEC-B1 | ปิดตามขอบเขต §1 (เทสต์บน macOS และ CI สามระบบปฏิบัติการ) |
+| §5 ข้อ 7 (encoding บน Windows) | CI Windows ผ่านโดยไม่พบปัญหา แต่ไม่มี test เฉพาะที่ตั้งตัวแปร `PYTHONUTF8` / `PYTHONIOENCODING` จึงยังเป็น Minor เปิดอยู่ |
+| MAJ-3 (ตรวจบน Windows) | **ยังไม่ได้ตรวจ** ผลบน CI ข้างต้นไม่ได้ทดสอบประเด็นนี้ |
+| BLK-1, §8 ข้อ 3 (ที่ขยายใน §11), MAJ-1, MAJ-3, SEC-M4 | **เปิดอยู่** Human ยืนยันการรับความเสี่ยงทั้ง 5 ข้อเป็น Yes ใน review record เมื่อ 2026-12-04 20:04:16 +07 หลัง merge แผนติดตามคือ PLAN-013 (ร่าง) ผู้รับผิดชอบและวันทบทวนยังไม่ระบุ ส่วนการตัดสิน Gate 3 ใน review record ยัง `Pending` |
+| Minor (code review m1, m3–m7, m9; security D-1, N-1 ถึง N-4 และรายการอื่นในรายงานที่เก็บนอก repository) | เปิดอยู่ ให้ประเมินในแผนติดตาม |
+| ผล INT-001 รอบ 8 | ยังไม่ได้นำเข้า repository (ยังอยู่ใน worktree ของ INT-001) |
+
+การปิดงานนี้ไม่ใช่การ sign-off Gate 3 และไม่ได้ปิดข้อ High ที่ค้าง รายละเอียดของข้อที่เปิดอยู่ไม่เผยแพร่ ตามที่ตกลงใน §11

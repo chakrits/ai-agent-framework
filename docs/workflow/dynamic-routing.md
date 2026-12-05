@@ -1,6 +1,6 @@
 # Dynamic Work Routing
 
-> Select the smallest safe workflow that satisfies quality and governance requirements for the classified task.
+> **Lookup Role:** Normative routing matrix (1-Hop summary lives in [AGENTS.md](../../AGENTS.md#2-1-hop-routing-gates--state-continuity)). Select the smallest safe workflow that satisfies quality and governance requirements for the classified task.
 
 ## Routing Matrix
 
@@ -17,6 +17,8 @@ Tier and gate definitions live in [constitution.md](../operating-model/constitut
 | **Framework Change** | High-Risk (Framework) | Architect/Orchestrator → Contract & Parity Checks → Human Maintainer | `docs/plans/plan-<NNN>-<slug>.md` + passing CI parity/evals, `REVIEW.md`, `change-digest.md` | Gate 2 (Framework Spec), Gate 3 |
 
 ## Escalation Rules
+
+The Orchestrator pauses newly created Standard routes at the unnumbered Plan Checkpoint before the first authoring stage. The approver reviews the Plan Packet in chat or the PR/MR workflow. For older stored Standard routes, the operator checks that approval before resuming. A high-risk docs/tests route retains Standard gates and schedules full review.
 
 - If a **Low** risk task touches authentication, permissions, payment/financial calculations, or shared database schemas, **immediately escalate to High Risk** and apply the High-Risk gates (Gate 1/2 as the route requires, SA/Security review).
 - If requirements are ambiguous during Build, **stop coding** and route back to BA/PO or SA to update `intent.md` / `spec.md`.

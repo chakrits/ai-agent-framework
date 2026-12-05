@@ -445,6 +445,8 @@ class TestAgentGuardRules(unittest.TestCase):
 
     def test_blocked_for_agents(self) -> None:
         for cmd in (
+            "python3 scripts/sdlc_trace.py bind --session thread --work-item INT-002 --worktree pilot",
+            "python3 scripts/sdlc_trace.py --dir traces bind --session thread --work-item INT-002 --worktree pilot",
             "python3 scripts/sdlc_trace.py config set level off",
             "python3 scripts/sdlc_trace.py config set level debug",
             "python3 scripts/sdlc_trace.py config set level debug --for 3h",
@@ -480,6 +482,7 @@ class TestHookRegistrations(unittest.TestCase):
 
     def test_codex_hooks_register_tier1(self) -> None:
         hooks = json.loads((ROOT / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertIn("compact", hooks["SessionStart"][0]["matcher"].split("|"))
         for ev in trace_hooks.CODEX_TIER1_ASYNC:
             handler = hooks[ev][0]["hooks"][0]
             self.assertTrue(handler.get("async"), ev)

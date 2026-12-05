@@ -50,8 +50,27 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def _stdin_is_interactive_tty() -> bool:
+    """Return True only when stdin is a real interactive terminal (rejecting Windows NUL / DEVNULL)."""
+    if sys.stdin is None:
+        return False
+    try:
+        if not sys.stdin.isatty():
+            return False
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            mode = ctypes.c_uint32()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except (AttributeError, OSError, ValueError):
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None, is_tty: object | None = None) -> int:
-    tty_fn = is_tty if callable(is_tty) else (lambda: bool(sys.stdin and sys.stdin.isatty()))
+    tty_fn = is_tty if callable(is_tty) else _stdin_is_interactive_tty
     parser = argparse.ArgumentParser(prog="sdlc_route.py", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 

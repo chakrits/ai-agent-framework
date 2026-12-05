@@ -46,11 +46,17 @@ class TestRouteCliAndStageGate(unittest.TestCase):
             _init_repo(repo)
             env = dict(BASE_ENV, SDLC_TRACE_LEVEL="off", SDLC_REPO_ROOT=str(repo))
 
-            non_tty = subprocess.run(
+            non_tty_devnull = subprocess.run(
                 [sys.executable, str(ROUTE_CLI), "init", "--root", str(repo), "--work-id", "PLAN-015", "--type", "framework_change", "--tier", "framework"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, check=False,
             )
-            self.assertEqual(non_tty.returncode, 3)
+            self.assertEqual(non_tty_devnull.returncode, 3)
+
+            non_tty_pipe = subprocess.run(
+                [sys.executable, str(ROUTE_CLI), "init", "--root", str(repo), "--work-id", "PLAN-015", "--type", "framework_change", "--tier", "framework"],
+                input="", capture_output=True, text=True, env=env, check=False,
+            )
+            self.assertEqual(non_tty_pipe.returncode, 3)
 
             for cmd in (
                 "python3 scripts/sdlc_route.py approve --ref self",

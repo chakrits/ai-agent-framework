@@ -50,3 +50,16 @@ author: main agent session (verified against independent reviews)
   1. เพิ่มข้อบังคับ **`RCA → Solution → Postmortem`** ลงใน [AGENTS.md](../../AGENTS.md) (§4) เพื่อใช้เป็นมาตรฐานถาวรเมื่อแก้ไข defect หรือผลการตรวจรีวิวทุกรอบ.
   2. เพิ่ม regression tests ครอบคลุมช่องโหว่ทุกข้อ (`B-1` ถึง `M-5`) ลงใน test suite ที่รันใน CI (`tests/test_context_sync.py`, `tests/test_agy_hooks.py`, `tests/test_pr_governance.py`, `tests/test_paths_crossplatform.py`).
   3. ยืนยันการรันชุดตรวจเต็ม (`unittest`, `evals`, `sync-adapters`, `validate-context-budget`, `validate-contracts`, `validate_work_item --digest-file`, `validate-pr-governance`, `doctor --strict`, `git diff --check`) หลังแก้ไขครั้งสุดท้าย.
+
+---
+
+## 4. Follow-Up Postmortem — Windows CI Failure (`Run #47526509008` on PR #27)
+
+- **Observed Failure (`2026-12-05 20:59 +07`):**
+  - GitHub Actions matrix passed 4/6 jobs (Ubuntu 3.10/3.12 & macOS 3.10/3.12) and failed only on `windows-latest / py3.10` and `windows-latest / py3.12` in `1/279` test: `test_route_cli_requires_tty_and_is_blocked_in_agent_shell` (`AssertionError: 0 != 3`).
+- **True Root Cause Analysis (RCA):**
+  - บน Windows C Runtime (`ucrt`), `subprocess.DEVNULL` เปิด character device **`NUL`** ซึ่ง `GetFileType(NUL)` คืน `FILE_TYPE_CHAR` ทำให้ `sys.stdin.isatty()` ใน `scripts/sdlc_route.py` คืน **`True`** ทั้งที่ไม่ได้เป็น interactive terminal จริง ส่งผลให้คำสั่ง non-interactive บน Windows (`< NUL` / `DEVNULL`) สามารถ bypass การตรวจ TTY ได้
+- **Solution Applied:**
+  1. เพิ่ม `_stdin_is_interactive_tty()` ใน `scripts/sdlc_route.py` โดยเรียก Win32 API `kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ...)` ผ่าน `ctypes` (stdlib-only) เมื่อ `os.name == "nt"` เพื่อแยก Windows Console จริง (`True`) ออกจาก `NUL` / pipe / file redirect (`False`).
+  2. ขยาย regression test ใน `tests/test_context_sync.py` ให้ตรวจทั้ง `stdin=subprocess.DEVNULL` (`NUL`) และ `input=""` (`subprocess.PIPE`) ให้ได้ exit code `3` ทั้งคู่.
+- **Preventive Rule:** ทุก interactive human-only CLI gate บน Windows ต้องไม่เชื่อ `isatty()` เพียงอย่างเดียว และต้องทดสอบบน CI Windows runner ด้วย `DEVNULL` และ `PIPE`.

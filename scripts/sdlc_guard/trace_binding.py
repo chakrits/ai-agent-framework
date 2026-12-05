@@ -90,7 +90,7 @@ def register(
 ) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session) or session == "unknown":
         raise ValueError("invalid full session ID")
-    if not re.fullmatch(r"INT-[0-9]{3,}", work_item):
+    if not re.fullmatch(r"(?:INT|PLAN)-[0-9]{3,}", work_item):
         raise ValueError("invalid work item ID")
     trace_dir = trace_dir.resolve()
     if not _retained_trace(trace_dir, session):
@@ -102,9 +102,15 @@ def register(
             or _git_path(checkout, "--git-dir") == common
             or not (checkout / ".git").is_file()):
         raise ValueError("expected a linked worktree of the framework repository")
-    plan = checkout / "work" / work_item / "plan.md"
-    if not plan.is_file() or not plan.resolve().is_relative_to(checkout):
-        raise ValueError("work-item plan is absent or outside the worktree")
+    if work_item.startswith("PLAN-"):
+        plans = sorted((checkout / "docs" / "plans").glob(f"{work_item.lower()}-*.md"))
+        valid_plan = any(p.is_file() and p.resolve().is_relative_to(checkout) for p in plans)
+        if not valid_plan:
+            raise ValueError("framework plan is absent or outside the worktree")
+    else:
+        plan = checkout / "work" / work_item / "plan.md"
+        if not plan.is_file() or not plan.resolve().is_relative_to(checkout):
+            raise ValueError("work-item plan is absent or outside the worktree")
     roots = [checkout]
     if target is not None:
         target = target.resolve(strict=True)
@@ -132,8 +138,12 @@ def register(
 
 def apply(trace_dir: Path, event: dict) -> None:
     """Keep legacy attribution for sessions without bindings, and scope all bound ones."""
+    sid = str(event.get("session_id") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sid) or sid == "unknown":
+        event.pop("work_item", None)
+        return
     directory = _directory(trace_dir)
-    scope = directory / event["session_id"]
+    scope = directory / sid
     try:
         scope.stat()
     except FileNotFoundError:
@@ -158,7 +168,7 @@ def apply(trace_dir: Path, event: dict) -> None:
             if not isinstance(record, list) or len(record) != 4 or record[1:] != identity:
                 return
             item = record[0]
-            if not isinstance(item, str) or not re.fullmatch(r"INT-[0-9]{3,}", item):
+            if not isinstance(item, str) or not re.fullmatch(r"(?:INT|PLAN)-[0-9]{3,}", item):
                 return
             key = json.dumps([str(checkout), item])
             if hook == "PreToolUse":

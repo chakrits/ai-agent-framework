@@ -7,6 +7,9 @@ from typing import Any, Mapping
 
 _TOOL_NAME_MAP: dict[str, str] = {
     "run_command": "Bash",
+    "write_file": "Write",
+    "edit_file": "Edit",
+    "read_file": "Read",
     "write_to_file": "Write",
     "replace_file_content": "Edit",
     "multi_replace_file_content": "Edit",
@@ -18,12 +21,11 @@ _TOOL_NAME_MAP: dict[str, str] = {
 
 def _map_tool_input(args: Mapping[str, Any]) -> dict[str, Any]:
     mapped: dict[str, Any] = {}
-    if isinstance(args.get("CommandLine"), str):
-        mapped["command"] = args["CommandLine"]
-    elif isinstance(args.get("command"), str):
-        mapped["command"] = args["command"]
+    cmd_val = args.get("CommandLine") if "CommandLine" in args else args.get("command")
+    if isinstance(cmd_val, str) or (isinstance(cmd_val, list) and all(isinstance(v, str) for v in cmd_val)):
+        mapped["command"] = cmd_val
 
-    for key in ("TargetFile", "AbsolutePath", "Path", "file_path", "path"):
+    for key in ("TargetFile", "AbsolutePath", "Path", "file_path", "path", "target_file", "filePath"):
         val = args.get(key)
         if isinstance(val, str) and val:
             mapped["file_path"] = val
@@ -34,7 +36,9 @@ def _map_tool_input(args: Mapping[str, Any]) -> dict[str, Any]:
     return mapped
 
 
-def normalize_payload(raw: Mapping[str, Any], default_event: str | None = None) -> dict[str, Any]:
+def normalize_payload(
+    raw: Mapping[str, Any], default_event: str | None = None, *, strict_pretooluse: bool = False
+) -> dict[str, Any]:
     """Translate Antigravity camelCase stdin JSON into canonical SDLC hook payload keys."""
     out: dict[str, Any] = dict(raw)
 
@@ -48,14 +52,27 @@ def normalize_payload(raw: Mapping[str, Any], default_event: str | None = None) 
         out["prompt"] = raw["lastUserInput"]
 
     tool_call = raw.get("toolCall")
-    if isinstance(tool_call, Mapping):
-        raw_name = str(tool_call.get("name") or "")
-        out.setdefault("tool_name", _TOOL_NAME_MAP.get(raw_name, raw_name))
-        if tool_call.get("id") and "tool_use_id" not in out:
-            out["tool_use_id"] = tool_call["id"]
-        args = tool_call.get("args")
-        if isinstance(args, Mapping) and "tool_input" not in out:
-            out["tool_input"] = _map_tool_input(args)
+    if tool_call is not None:
+        if strict_pretooluse and not isinstance(tool_call, Mapping):
+            raise ValueError("Antigravity toolCall must be a JSON object")
+        if isinstance(tool_call, Mapping):
+            raw_name = tool_call.get("name")
+            if strict_pretooluse and (not isinstance(raw_name, str) or not raw_name.strip()):
+                raise ValueError("Antigravity toolCall.name must be a non-empty string")
+            name_str = str(raw_name or "")
+            out.setdefault("tool_name", _TOOL_NAME_MAP.get(name_str, name_str))
+            if tool_call.get("id") and "tool_use_id" not in out:
+                out["tool_use_id"] = tool_call["id"]
+            args = tool_call.get("args")
+            if strict_pretooluse and not isinstance(args, Mapping):
+                raise ValueError("Antigravity toolCall.args must be a JSON object")
+            if isinstance(args, Mapping) and (not isinstance(out.get("tool_input"), Mapping) or not out.get("tool_input")):
+                out["tool_input"] = _map_tool_input(args)
+    elif strict_pretooluse:
+        if not isinstance(out.get("tool_name"), str) or not out["tool_name"].strip():
+            raise ValueError("Missing toolCall in Antigravity PreToolUse payload")
+        if not isinstance(out.get("tool_input"), Mapping):
+            raise ValueError("Missing tool_input in Antigravity PreToolUse payload")
 
     if out.get("hook_event_name") == "PostToolUse" and "tool_response" not in out and raw.get("error"):
         out["tool_response"] = {"stdout": "", "stderr": str(raw["error"]), "exit_code": 1}
@@ -77,3 +94,10 @@ def format_pretooluse_decision(allowed: bool, reason: str = "") -> str:
 def format_empty_response() -> str:
     """Render empty JSON acknowledgment expected by PostToolUse / Stop hooks."""
     return "{}"
+
+
+def format_inject_system_message(text: str) -> str:
+    """Render Antigravity injectSteps systemMessage JSON for SessionStart / PreInvocation."""
+    if not text or not text.strip():
+        return "{}"
+    return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}, ensure_ascii=False)

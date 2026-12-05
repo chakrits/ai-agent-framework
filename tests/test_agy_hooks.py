@@ -62,9 +62,28 @@ class TestAgyAdapter(unittest.TestCase):
         for evt in ("SessionStart", "PreToolUse", "PostToolUse", "Stop"):
             self.assertIn(evt, guard_cfg)
         for group in guard_cfg["PreToolUse"]:
+            for tool in ("run_command", "write_file", "edit_file", "read_file"):
+                self.assertIn(tool, group["matcher"].split("|"))
             for handler in group["hooks"]:
                 self.assertNotIn("async", handler)
                 self.assertIn("--platform antigravity", handler["command"])
+
+    def test_normalize_agy2_tools_write_edit_read(self) -> None:
+        for raw_name, expected in (("write_file", "Write"), ("edit_file", "Edit"), ("read_file", "Read")):
+            norm = agy_adapter.normalize_payload(
+                {
+                    "conversationId": "conv-2",
+                    "hookEventName": "PreToolUse",
+                    "toolCall": {"id": f"tc-{raw_name}", "name": raw_name, "args": {"Path": str(ROOT / "README.md")}},
+                }
+            )
+            self.assertEqual(norm["tool_name"], expected)
+            self.assertEqual(norm["tool_input"]["file_path"], str(ROOT / "README.md"))
+
+    def test_format_inject_system_message(self) -> None:
+        self.assertEqual(agy_adapter.format_inject_system_message(""), "{}")
+        out = json.loads(agy_adapter.format_inject_system_message("hello"))
+        self.assertEqual(out, {"injectSteps": [{"systemMessage": {"systemMessage": "hello"}}]})
 
 
 class TestAgyHookEndToEnd(unittest.TestCase):
@@ -124,13 +143,78 @@ class TestAgyHookEndToEnd(unittest.TestCase):
         self.assertEqual(out["decision"], "deny")
         self.assertIn("BLOCKED:", out["reason"])
 
+    def test_pretooluse_read_file_denies_secret_and_write_file_respects_role_scope(self) -> None:
+        secret_res = self._run_hook(
+            "pretooluse",
+            {
+                "conversationId": "agy-sec-1",
+                "hookEventName": "PreToolUse",
+                "cwd": str(ROOT),
+                "toolCall": {"id": "t3", "name": "read_file", "args": {"Path": str(ROOT / ".env")}},
+            },
+        )
+        self.assertEqual(secret_res.returncode, 0)
+        self.assertEqual(json.loads(secret_res.stdout)["decision"], "deny")
+
+        deny_reviewer = self._run_hook(
+            "pretooluse",
+            {
+                "conversationId": "agy-rev-1",
+                "hookEventName": "PreToolUse",
+                "cwd": str(ROOT),
+                "toolCall": {"id": "t4", "name": "write_file", "args": {"TargetFile": str(ROOT / "scripts" / "foo.py")}},
+            },
+            extra_env={"SDLC_ACTIVE_ROLE": "code-reviewer-agent"},
+        )
+        self.assertEqual(deny_reviewer.returncode, 0)
+        self.assertEqual(json.loads(deny_reviewer.stdout)["decision"], "deny")
+
+        allow_reviewer = self._run_hook(
+            "pretooluse",
+            {
+                "conversationId": "agy-rev-2",
+                "hookEventName": "PreToolUse",
+                "cwd": str(ROOT),
+                "toolCall": {"id": "t5", "name": "write_file", "args": {"TargetFile": str(ROOT / "work" / "INT-001" / "REVIEW.md")}},
+            },
+            extra_env={"SDLC_ACTIVE_ROLE": "code-reviewer-agent"},
+        )
+        self.assertEqual(allow_reviewer.returncode, 0)
+        self.assertEqual(json.loads(allow_reviewer.stdout), {"decision": "allow"})
+
+    def test_pretooluse_fails_closed_on_empty_or_malformed_agy_payload_and_list_cmd(self) -> None:
+        empty_res = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "sdlc_hook.py"), "pretooluse", "--platform", "antigravity"],
+            input="",
+            capture_output=True, text=True, env=self.env, check=False,
+        )
+        self.assertEqual(empty_res.returncode, 0)
+        self.assertEqual(json.loads(empty_res.stdout)["decision"], "deny")
+
+        bad_tc = self._run_hook("pretooluse", {"conversationId": "agy-bad", "hookEventName": "PreToolUse"})
+        self.assertEqual(json.loads(bad_tc.stdout)["decision"], "deny")
+
+        list_cmd = self._run_hook(
+            "pretooluse",
+            {
+                "conversationId": "agy-list",
+                "hookEventName": "PreToolUse",
+                "cwd": str(ROOT),
+                "toolCall": {"id": "t6", "name": "run_command", "args": {"CommandLine": ["git", "push", "-f"]}},
+            },
+        )
+        self.assertEqual(json.loads(list_cmd.stdout)["decision"], "deny")
+
     def test_session_start_and_trace_return_valid_json_stdout(self) -> None:
         ss = self._run_hook(
             "session-start",
             {"conversationId": "agy-ss-1", "modelName": "gemini-4-hydrogen", "hookEventName": "SessionStart"},
         )
         self.assertEqual(ss.returncode, 0)
-        self.assertEqual(json.loads(ss.stdout), {})
+        ss_out = json.loads(ss.stdout)
+        msg = ss_out["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[sdlc-doctor]", msg)
+        self.assertIn("Revalidate", msg)
 
         tr = self._run_hook(
             "trace",

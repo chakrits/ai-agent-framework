@@ -15,3 +15,18 @@ work_items:
       review: "work/INT-001/REVIEW.md"
       trace_summary: "work/INT-001/trace-summary.md"
       change_digest: "work/INT-001/change-digest.md"
+  - intent_id: INT-002
+    title: "Webapp Runtime Pilot"
+    path: "work/INT-002"
+    work_type: "framework_change"
+    risk_tier: "high"
+    status: "pending_gate_3"
+    artifacts:
+      intent: "work/INT-002/intent.md"
+      spec: "work/INT-002/spec.md"
+      test_report: "work/INT-002/test-report.md"
+      plan: "work/INT-002/plan.md"
+      tasks: "work/INT-002/tasks.json"
+      review: "work/INT-002/REVIEW.md"
+      trace_summary: "work/INT-002/trace-summary.md"
+      change_digest: "work/INT-002/change-digest.md"

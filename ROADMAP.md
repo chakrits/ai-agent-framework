@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-05 (PLAN-015 closeout)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-05 (PLAN-013 closeout)
 
 ## สถานะที่ใช้
 
@@ -107,8 +107,18 @@
 - [x] Entry point ของ guard, validator และ eval แยกเส้นทาง import ของตัวเอง และ launcher ใช้ `-I` (SEC-B1) — CI 6/6 เขียวรวม Windows ([run 46013912563](https://github.com/chakrits/ai-agent-framework/actions/runs/46013912563)), ผู้รีวิวทดลองถอยกลับจุดโหลดทั้ง 7 จุดแล้ว test fail ครบ
 - [x] Hook บล็อกเมื่อโหลด guard ไม่สำเร็จ (Amendment A1)
 - [x] ผู้อนุมัติยืนยันการรับความเสี่ยงตามรหัสข้อในตารางของ review record (2026-12-04 หลัง merge) — การตัดสิน Gate 3 ยัง `Pending`
-- [ ] **ข้อระดับ High ที่ยังเปิดอยู่และข้อ Medium ที่ Human รับไว้ชั่วคราว** (รายละเอียดไม่เผยแพร่ ดู review record) แผนติดตาม PLAN-013 (ร่าง)
+- [ ] **ข้อระดับ High ที่ยังเปิดอยู่และข้อ Medium ที่ Human รับไว้ชั่วคราว** (รายละเอียดไม่เผยแพร่ ดู review record) แผนติดตามคือ [PLAN-013](docs/plans/plan-013-guard-hardening.md) (merged แล้ว ข้อที่ยังเปิดอยู่ดู §17 Closeout ในไฟล์เดียวกัน)
 - [ ] Minor ที่เปิดอยู่ และการตรวจ MAJ-3 บน Windows
+
+### Guard Hardening หลัง PLAN-011 (PLAN-013) — 🟡 Implemented
+> [แผน](docs/plans/plan-013-guard-hardening.md) · [ผลรีวิวอิสระ](docs/plans/plan-013-review.md) · [RCA & Postmortem](docs/plans/plan-013-postmortem.md) · [PR #29](https://github.com/chakrits/ai-agent-framework/pull/29) merge ที่ `ecb660c` เมื่อ 2026-12-05 · release [`v0.5.1`](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.5.1) · CI 6/6 เขียวที่ PR head ([run 47530354433](https://github.com/chakrits/ai-agent-framework/actions/runs/47530354433))
+
+- [x] guard ตามการเปลี่ยนไดเรกทอรีก่อนตัดสินว่าเขียน path ไหน, role `main` เขียน protected path ด้วย tool ไม่ได้ (override แยกเป็น `SDLC_ALLOW_PROTECTED_TOOLS`), โหลด package ของ guard จาก source เท่านั้น, allow list แคบลง, `sdlc-hook.cmd` ไม่หยิบไฟล์ในไดเรกทอรีปัจจุบัน, `scripts/*.py` อยู่ใน CI-gate ของ dev (BLK-1, MAJ-1, MAJ-3, allow list, SEC-M4) พร้อม [threat model](docs/guides/guard-threat-model.md)
+- [x] W5 ยืนยันบน Windows runner จริง (test `TestLauncherCmdBehaviour` รันและผ่านบน Windows py3.10 และ py3.12) และชุด test 341 ตัวผ่านบน Linux, macOS, Windows
+- [x] เครื่องมือตรวจ: `scripts/guard_diff_fuzz.py` (เทียบ guard กับ git ref ใดก็ได้) และ `tests/test_guard_properties.py` (ผลของ `analyze` ต้องเป็น superset ของการอ่านแบบเดิม)
+- [ ] Gate 3: ตารางใน review record ยัง `Pending` และ verdict ของผู้ตรวจอิสระรอบ 6 เป็น `changes_requested` / `blocked_security` (Human ยอมรับความเสี่ยงที่เปิดอยู่ตาม [plan §16](docs/plans/plan-013-guard-hardening.md))
+- [ ] **ข้อ High ที่ยังเปิดอยู่** (รายละเอียดไม่เผยแพร่): `cd` ต่อกันทำให้ guard ช้าเกิน timeout ของ hook (S6-03), wrapper `bash -c` ที่ขึ้นต้นคำสั่งทำให้ส่วนที่ตามมาไม่ถูกวิเคราะห์ (S6-02, มีก่อน PLAN-013), การแก้ comment handling ปิดไม่หมด (S6-01) ยังไม่ได้เปิดแผนติดตาม
+- [ ] Medium / Minor ที่เปิดอยู่ และการเทียบกับ shell จริง (bash, zsh, pwsh, cmd)
 
 ### Governance Continuity (PLAN-014) — 🟡 Implemented
 

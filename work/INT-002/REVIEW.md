@@ -48,5 +48,8 @@ verdict: approved_for_human_gate
 
 ## Gate 3 Human Sign-Off
 
-- ผลตรวจ worktree คือ `approved_for_human_gate` สถานะการตัดสินใจ Gate 3 ของ Human Maintainer ยังเป็น `Pending`
-- ตรวจซ้ำกับรายการไฟล์ที่ stage จริงก่อน commit และบันทึกผล CI บน Ubuntu, macOS และ Windows สำหรับ Python 3.10/3.12 รวมกรณี Windows file URI บน PR revision ที่จะส่งให้ Maintainer ลงนาม Gate 3
+- **Human decision:** `Approved` · Human Maintainer · 2026-12-05 (Asia/Bangkok)
+- **Approval evidence:** ข้อความในแชต “อนุมัติ Gate 3 สำหรับ INT-002 โดยอ้าง PR #33 และ app SHA `7b7bbfd`”
+- **Approved revisions:** [PR #33](https://github.com/chakrits/ai-agent-framework/pull/33) head `71bde74b563b1f51576f084b69b1922560231661`, merge `940496687da554de499863165505e737878d9472`, app SHA `7b7bbfd882adada948cde78529e5c899c471f889`
+- **Verification:** [CI](https://github.com/chakrits/ai-agent-framework/actions/runs/47540649209) ผ่าน 6/6 jobs บน Ubuntu, macOS และ Windows (Python 3.10/3.12) ผู้ตรวจอิสระให้ผล `approved_for_human_gate` และผล [smoke test อิสระ](evidence/independent-pilot-review.md) ตรงกับ app SHA ที่อนุมัติ
+- Human บันทึกคำตัดสินหลัง PR #33 merge แล้ว Scope ครอบคลุม Runtime Verifier กับ Webapp pilot ตาม PLAN-012

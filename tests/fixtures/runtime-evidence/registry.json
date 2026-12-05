@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "runtimes": {
+    "webapp": {"origin_key": "webapp.git", "work_item_id": "INT-002"},
+    "demo-api": {"origin_key": "demo-api.git", "work_item_id": "INT-003"}
+  }
+}

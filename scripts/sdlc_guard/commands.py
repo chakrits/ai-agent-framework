@@ -96,8 +96,47 @@ def _base(token: str) -> str:
     return name
 
 
-def split_segments(command: str, family: str) -> list[str]:
-    """Split on ; && || | & and newlines, outside quotes, honouring each shell's escape character."""
+def _strip_comments(command: str) -> str:
+    """Drop shell comments (``# ...`` at the start of a word, outside quotes) so an apostrophe in a comment is not
+    mistaken for an open quote."""
+    out: list[str] = []
+    quote: str | None = None
+    n = len(command)
+    i = 0
+    while i < n:
+        ch = command[i]
+        if quote:
+            if ch == "\\" and quote in {'"', "$'"} and i + 1 < n:
+                out.append(command[i : i + 2])
+                i += 2
+                continue
+            if ch == quote[-1]:
+                quote = None
+            out.append(ch)
+        elif ch == "\\" and i + 1 < n:
+            out.append(command[i : i + 2])
+            i += 2
+            continue
+        elif ch == "'" and command[i - 1 : i] == "$":
+            quote = "$'"
+            out.append(ch)
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif ch == "#" and (i == 0 or command[i - 1] in " \t\n;&|("):
+            while i < n and command[i] != "\n":
+                i += 1
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def split_segments(command: str, family: str, *, redirect_aware: bool = True) -> list[str]:
+    """Split on ; && || | & and newlines, outside quotes, honouring each shell's escape character.
+
+    ``redirect_aware`` keeps ``>|`` and ``>&`` together; the legacy reading splits at the pipe or ampersand."""
     escape = {"posix": "\\", "powershell": "`", "cmd": "^"}[family]
     quotes = {"'", '"'} if family != "cmd" else {'"'}
     segs: list[str] = []
@@ -111,14 +150,17 @@ def split_segments(command: str, family: str) -> list[str]:
             i += 2
             continue
         if quote:
-            if ch == quote:
+            if ch == quote[-1]:
                 quote = None
+            buf.append(ch)
+        elif redirect_aware and family == "posix" and ch == "'" and buf and buf[-1] == "$":
+            quote = "$'"  # ANSI-C quoting: a backslash escapes the next character, even a quote
             buf.append(ch)
         elif ch in quotes:
             quote = ch
             buf.append(ch)
-        elif ch in "|&" and buf and buf[-1] == ">":
-            buf.append(ch)  # '>|' and '>&' are redirects, not a pipeline or a background marker
+        elif redirect_aware and buf and ((ch == "|" and buf[-1] == ">") or (ch == "&" and buf[-1] in "<>")):
+            buf.append(ch)  # '>|', '>&' and '<&' are redirects, not a pipeline or a background marker
         elif ch in ";|&\n":
             segs.append("".join(buf))
             buf = []
@@ -132,7 +174,7 @@ def split_segments(command: str, family: str) -> list[str]:
 
 
 _OP_MARK = "\x01"
-_OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>|>\||>|<)(.*)$")
+_OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>[|!]?|>[|!]?|<>|<)(.*)$")
 
 
 def _mark_redirects(segment: str, family: str) -> str:
@@ -142,6 +184,7 @@ def _mark_redirects(segment: str, family: str) -> str:
     kept as written."""
     segment = segment.replace(_OP_MARK, "\ufffd")
     escape = {"posix": "\\", "powershell": "`", "cmd": "^"}[family]
+    segment = segment.replace(escape + "\r\n", "").replace(escape + "\n", "")  # line continuation joins the words
     quotes = {"'", '"'} if family != "cmd" else {'"'}
     out: list[str] = []
     quote: str | None = None
@@ -154,8 +197,13 @@ def _mark_redirects(segment: str, family: str) -> str:
             i += 2
             continue
         if quote:
-            if ch == quote:
+            if ch == quote[-1]:
                 quote = None
+            out.append(ch)
+            i += 1
+            continue
+        if family == "posix" and ch == "'" and out and out[-1][-1:] == "$":
+            quote = "$'"
             out.append(ch)
             i += 1
             continue
@@ -181,8 +229,10 @@ def _mark_redirects(segment: str, family: str) -> str:
             if ch == ">":
                 while j < n and segment[j] == ">":
                     j += 1
-                if j < n and segment[j] == "|":
+                if j < n and segment[j] in "|!":
                     j += 1
+            elif nxt == ">":
+                j += 1  # '<>' opens the file for reading and writing
             written = "".join(out)
             attached = bool(re.search(r"(?:^|\s)\d+$", written)) or written[-1:] in {"&", "*"}
             if written and not attached and not written[-1].isspace():
@@ -191,6 +241,10 @@ def _mark_redirects(segment: str, family: str) -> str:
             if j < n and segment[j] == "&":
                 out.append("&")
                 j += 1
+                dup = re.match(r"\d+|-", segment[j:])
+                if dup:  # '>&2' and '<&-' stay together so the number is not read as the next redirect's descriptor
+                    out.append(dup.group(0))
+                    j += dup.end()
             out.append(" ")
             i = j
             continue
@@ -413,9 +467,22 @@ def _strip_subshell_parens(tokens: list[str]) -> list[str]:
 
 
 def analyze(command: str, family: str) -> CommandFacts:
+    """Read the command twice and keep everything either reading finds.
+
+    The legacy reading splits the text on whitespace and looks for redirect tokens (what every earlier version of the
+    guard did). The marker-aware reading understands quotes, escapes and glued operators. Taking the union means
+    the second reading can only add findings: whatever the legacy reading blocked stays blocked.
+    """
     facts = CommandFacts(family=family, raw=command)
     if family == "posix":
         command = _strip_heredocs(command)
+    for marked in (False, True):
+        _analyze_pass(facts, _strip_comments(command) if marked and family == "posix" else command, family, marked=marked)
+    facts.path_tokens |= facts.write_targets
+    return facts
+
+
+def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: bool) -> None:
     # Directory the shell is in, relative to where the command started. Kept across segments, also out of a
     # subshell, which is the cautious reading. None means it can no longer be resolved.
     shell_dir: str | None = ""
@@ -435,7 +502,7 @@ def analyze(command: str, family: str) -> CommandFacts:
             if write:
                 facts.write_targets.add(candidate)
 
-    for seg in split_segments(command, family):
+    for seg in split_segments(command, family, redirect_aware=marked):
         if family == "powershell":
             for rx in (_PS_ASSIGN_RE, _PS_SET_ITEM_RE):
                 m = rx.search(seg)
@@ -445,7 +512,7 @@ def analyze(command: str, family: str) -> CommandFacts:
             m = _CMD_ASSIGN_RE.match(seg)
             if m:
                 facts.assignments.add(m.group(1).upper())
-        raw_tokens = tokenize(_mark_redirects(seg, family), family)
+        raw_tokens = tokenize(_mark_redirects(seg, family) if marked else seg, family)
         if family == "posix":
             raw_tokens = _strip_subshell_parens(raw_tokens)
         tokens: list[str] = []
@@ -453,35 +520,57 @@ def analyze(command: str, family: str) -> CommandFacts:
         i = 0
         while i < len(raw_tokens):
             tok = raw_tokens[i]
+            if not marked:
+                m = _REDIRECT_RE.match(tok)
+                if m and tok[0] in "0123456789&*>":
+                    target = m.group(1) or (raw_tokens[i + 1] if i + 1 < len(raw_tokens) else "")
+                    if not m.group(1):
+                        i += 1
+                    if target and not target.startswith("&") and target.casefold() not in {"/dev/null", "nul", "$null"}:
+                        redirects.append(target)
+                    i += 1
+                    continue
+                tokens.append(tok)
+                i += 1
+                continue
             m = _OP_RE.match(tok)
             if m:
                 _fd, op, glued = m.groups()
-                following = raw_tokens[i + 1] if i + 1 < len(raw_tokens) else ""
-                has_next = bool(following) and not _OP_RE.match(following)
+                following = raw_tokens[i + 1] if i + 1 < len(raw_tokens) else None
+                has_next = following is not None and _OP_MARK not in following
                 consumed = 1
                 target = ""
                 dup = False
-                if glued.startswith("&") and op != "<":
+                if glued.startswith("&"):
                     rest = glued[1:]
-                    if rest:
-                        target = rest
-                    elif has_next:
-                        target, consumed = following, 2
-                    dup = bool(re.fullmatch(r"\d+|-", target))  # '>&2' and '>&-' only duplicate or close a descriptor
+                    if op == "<":
+                        dup = True  # '<&3' and '<&-' duplicate or close a descriptor
+                        if not rest and has_next:
+                            consumed = 2
+                    else:
+                        if rest:
+                            target = rest
+                        elif has_next:
+                            target, consumed = following, 2
+                        dup = bool(re.fullmatch(r"\d+|-", target))  # '>&2' and '>&-' duplicate or close a descriptor
                 elif glued:
                     target = glued  # not produced by the marker; kept for safety
                 elif has_next:
                     target, consumed = following, 2
                 i += consumed
-                if dup:
-                    continue
+                if dup or (consumed == 2 and not target):
+                    continue  # an empty word names no file
                 if not target:
                     facts.unreadable_redirects.append(tok.replace(_OP_MARK, ""))
                 elif op == "<":
                     add(target, shell_dir, False)  # input redirection reads: a path, never a write target
                 elif target.casefold() not in {"/dev/null", "nul", "$null"}:
-                    redirects.append(target)
+                    redirects.append(target)  # '>', '>>', '>|', '>!' and '<>' write
                 continue
+            if _OP_MARK in tok:
+                # A marker glued to another word (``docs/*>file``, an escaped space before ``>``): not readable.
+                facts.unreadable_redirects.append(tok[tok.index(_OP_MARK) :].replace(_OP_MARK, ""))
+                tok = tok.replace(_OP_MARK, "")
             tokens.append(tok)
             i += 1
 
@@ -492,7 +581,8 @@ def analyze(command: str, family: str) -> CommandFacts:
         facts.assignments |= assigned
         if not tokens:
             continue
-        facts.segments.append(tokens)
+        if tokens not in facts.segments:
+            facts.segments.append(tokens)  # both readings usually agree; keep one copy
         cmd = _base(tokens[0])
         seg_dir = _git_dir(tokens[1:], shell_dir) if cmd == "git" else shell_dir
 
@@ -516,28 +606,22 @@ def analyze(command: str, family: str) -> CommandFacts:
             shell_dir = _apply_cd(shell_dir, _cd_target(tokens, family))
         elif cmd == "popd":
             shell_dir = None
-    facts.path_tokens |= facts.write_targets
-    return facts
-
-
-_INTERPRETER_RE = re.compile(r"^(?:python[0-9.]*|py|pythonw)$")
 
 
 def _trace_out_targets(tokens: list[str]) -> list[str]:
-    """Output files of ``sdlc_trace.py export`` (or ``sdlc_hook.py traces export``): every ``--out`` value, also the
-    abbreviations argparse accepts (``--o``, ``--ou``) and repeated flags. Applies only when the command itself runs
-    the script, not when the script name is just an argument of another command."""
-    head = _base(tokens[0])
+    """Output files of ``sdlc_trace.py export`` (also ``sdlc_hook.py traces export`` and ``-m`` forms): every ``--out``
+    value, including the abbreviations argparse accepts (``--o``, ``--ou``) and repeated flags. The result is added to
+    the command's own write targets, so any wrapper in front of the script is covered."""
     name = lambda t: t.replace("\\", "/").rsplit("/", 1)[-1].casefold()  # noqa: E731
-    if not (_INTERPRETER_RE.match(head) or name(tokens[0]).endswith(("sdlc_trace.py", "sdlc_hook.py"))):
-        return []
     for i, tok in enumerate(tokens):
-        if name(tok).endswith(("sdlc_trace.py", "sdlc_hook.py")):
+        script = name(tok)
+        if script.endswith(("sdlc_trace.py", "sdlc_trace", "sdlc_hook.py", "sdlc_hook")):
             rest = tokens[i + 1 :]
+            needed = ("traces", "export") if "sdlc_hook" in script else ("export",)
             break
     else:
         return []
-    if "export" not in rest:
+    if not all(word in rest for word in needed):
         return []
     out: list[str] = []
     for j, tok in enumerate(rest):

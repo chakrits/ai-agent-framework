@@ -262,3 +262,42 @@ verdict: blocked_security
 - **Low-Medium:** S3-05 `..` หลัง symlink, symlink ในคำสั่งเดียวกัน, wrapper `sudo sh -c` และ `env X=1 bash -c`
 - **ตรวจแล้วปิดจริง:** S2-04 (symlink ของโฟลเดอร์แม่ รวมข้อยกเว้น `.sdlc/security/**`) และ regression ของ cd-wrapper (78,228 กรณี ไม่มี)
 - **แก้แล้วในรอบ 4:** S3-01 ถึง S3-04 (ดู §13 ของแผน) ผู้ตรวจรอบ 4 ต้องตรวจซ้ำเฉพาะ delta ตารางยืนยันความเสี่ยง Gate 3 ยังเป็น Pending
+
+---
+
+# Round 4 · รีวิว delta `f91023b..f4f8476` (base เทียบ regression: `e3e2a92`, `191ce0f`, `f91023b`)
+
+- **ผู้ตรวจ:** `code-reviewer-agent` (ไม่ใช่ผู้เขียนโค้ด) · 2026-12-05
+- **verdict รอบ 4:** `blocked_security` (Blocker 3 / Major 3 / Minor 4) ตาราง Gate 3 ด้านบนยัง Pending ทุกช่อง ไม่ได้กรอกหรือ waive อะไร
+- **ขอบเขต/วิธีตรวจ:** อ่าน raw diff ก่อน digest; สร้าง corpus ของผมเอง (ประมาณ 101,000 การตัดสิน: posix 32,500 แบบ, PowerShell 3,900, cmd 2,200 x role main/`dev-coding-agent` x tool Bash/PowerShell x windows_host on/off) เทียบ `decide` กับ `e3e2a92`, `191ce0f`, `f91023b`; mutation 3 จุดในสำเนา; รัน `python3 -m unittest discover -s tests` (SDLC_TRACE_DIR เป็น temp) ได้ **302 tests, OK (skipped=4)** ตรงกับที่อ้าง ยังไม่ได้เทียบกับ bash/pwsh/cmd จริง (อ้างอิงพฤติกรรม shell จากความรู้ ไม่ได้รันยืนยัน) รายละเอียดวิธีทำซ้ำเก็บที่ `.sdlc/security/plan-013/round4-reproductions.md` (gitignored)
+
+## ผล regression
+พบกรณีที่ base บล็อกแล้ว HEAD ปล่อย ซึ่งขัดกับข้ออ้างใน §13 ของแผน ("ไม่มีกรณีที่ตัวเปรียบเทียบบล็อกแล้วโค้ดใหม่ปล่อย", 6,318 คำสั่ง): corpus ของ §13 ไม่มีรูปแบบด้านล่าง ส่วนที่ปรับดีขึ้นจริง: operator ใน quote/escape ไม่กินปลายทางจริง, `>& FILE` มีช่องว่าง, `--o`/`--ou`/ซ้ำ/`traces export`, script ที่เป็นอาร์กิวเมนต์ของ `cat`/`git add` ไม่แทนที่ปลายทางเขียนอีก
+
+## Findings
+
+| ID | ระดับ | ตำแหน่ง | ข้อค้นพบ | ข้อเสนอ |
+| :--- | :--- | :--- | :--- | :--- |
+| R4-B1 | **Blocker** (regression vs `f91023b`) | `scripts/sdlc_guard/commands.py:532` | กฎ `export --out` ใช้เฉพาะเมื่อ `tokens[0]` เป็น interpreter หรือตัว script เอง ทำให้ wrapper ที่ `_strip_prefixes` ไม่ปอก (`timeout`, `xargs`, `sudo -u/-E`, `env -i/-u/-S`, `nice -n`, `setsid`, `stdbuf`, `uv/poetry run`, `winpty`, `{ ...; }`, `if/then/do/!`, `time -p`) เขียนไฟล์ protected ได้ ทั้ง main และ dev (f91023b บล็อก) | เมื่อรวมแบบ union แล้ว head check ไม่จำเป็นต่อการแก้ S3-02: ลบ head check หรือหา token ที่เป็น script ที่ตำแหน่งใดก็ได้ใน segment และยอมรับ over-block ของ `cat scripts/sdlc_trace.py export --out X` |
+| R4-B2 | **Blocker** (regression vs `191ce0f`, `f91023b`) | `commands.py:138-190` (`_mark_redirects`), `split_segments` | ตัวสแกน quote ไม่รู้จัก comment และ ANSI-C: (a) บรรทัด comment ที่มี `'` หรือ `"` เช่น `# don't` ตามด้วยบรรทัดที่มี `> FILE` ทำให้ `>` ถูกอ่านเป็นอยู่ใน quote และไม่นับเป็นการเขียน (shell จริงข้าม comment แล้วเขียนไฟล์) (b) `echo $'it\'s' > FILE` แบบมีช่องว่าง (round 3 รู้เฉพาะแบบติดกัน R3-m2 ตอนนี้แบบมีช่องว่างที่ base เคยบล็อกก็หลุด) ทั้งสองปล่อยทั้ง main และ dev; comment ที่มี apostrophe พบได้ทั่วไปในคำสั่งของ agent | fail closed: เมื่อ quote ไม่ปิดหรือ segment มี `#`/`$'` ที่สแกนไม่แน่ใจ ให้ใช้ผลของ whitespace-split แบบเดิมรวมกับผลใหม่ (union) หรือบล็อก; ตัด comment (`#` ต้นคำ) ก่อนสแกน และรองรับ `\'` ใน `$'..'` |
+| R4-B3 | **Blocker** (regression vs `191ce0f`, `f91023b`) | `commands.py:248-272` (`detect_family`) ร่วมกับ `^` escape ของ family cmd | `cmd /c echo x ^> FILE` ที่ไม่มี quote ผ่าน Bash หรือ PowerShell tool: shell ชั้นนอกมอง `>` เป็น redirect ของตัวเอง (`^` เป็นตัวอักษรธรรมดา) แต่ guard วิเคราะห์เฉพาะข้อความด้านใน ซึ่ง `^>` ถูกมองเป็น literal จึงไม่พบการเขียน (base เคยบล็อกเพราะไม่ใส่ใจ `^`) รูปแบบมี quote (`"echo x ^> T"`) ปล่อยถูกต้อง | วิเคราะห์ข้อความชั้นนอกด้วย family ของ tool ก่อน unwrap (นับ redirect ที่อยู่นอกอาร์กิวเมนต์ของ `-c`/`/c`) และบล็อกเมื่อไม่แน่ใจ; ปัญหาเดียวกันทำให้ `bash -c 'echo x' > FILE` หลุดมาตั้งแต่ base (ดู R4-m2) |
+| R4-M1 | Major (false positive ใหม่) | `commands.py:464-481` | `<&N`, `<&-` และ `<>` ไม่ผ่านการจัดการ `&` (เงื่อนไข `op != "<"`) ได้ target ว่างและเข้า `unreadable_redirects` ทำให้คำสั่งปกติถูกบล็อกทั้ง main และ dev: `exec 3<&0`, `cat <&3`, `foo <&-`, `docker exec -i x sh <&0`, `exec 3<&-` (base ปล่อยทั้งหมด) ข้อความแนะนำ `'< <file>'` ก็ทำให้สับสน | ให้ `<&` ใช้ตรรกะ dup เหมือน `>&` (ตัวเลขหรือ `-` ไม่นับเป็นไฟล์) และจัด `<>` เป็นการเขียนที่ตรวจ target แทนการ fail ด้วย unreadable; แก้ถ้อยคำข้อความ |
+| R4-M2 | Major (test oracle) | `tests/test_guard_hardening.py` (`TestOperatorsInQuotesAndTraceScriptArguments`) | mutation ในสำเนา: ถอด quote awareness ของ `_mark_redirects` และถอด head check ของ `_trace_out_targets` แล้ว test ทั้งชุด 8 ตัวยังผ่าน (ถอด `unreadable_redirects` จับได้ 4 ตัว) test จึงไม่ปักพฤติกรรมที่แผนอ้างว่าแก้ S3-01/S3-02 และไม่มี test ของ wrapper, comment, ANSI-C, `<&N` | เพิ่ม test ที่ล้มเมื่อ revert แต่ละ fix (operator ใน quote ตามด้วย redirect จริง, script เป็นอาร์กิวเมนต์พร้อม `--out` ที่ไม่ใช่ปลายทาง) และ test ของ R4-B1 ถึง R4-M1 |
+| R4-M3 | Major (doc overclaim) | `docs/plans/plan-013-guard-hardening.md` §13 บรรทัด "test เพิ่มเป็น 43 ตัว ... ไม่มีกรณีที่ตัวเปรียบเทียบบล็อกแล้วโค้ดใหม่ปล่อย"; §13 S3-04 | ข้ออ้างผิดตาม R4-B1 ถึง R4-B3; "ทุก shell family" เกินจริงเมื่อไม่ได้เทียบ shell จริง; threat model บรรทัดที่เพิ่มไม่กล่าวถึง comment, ANSI-C แบบมีช่องว่าง, wrapper, `python -m` | แก้ถ้อยคำหลังแก้โค้ด หรือระบุขอบเขต corpus และรายการที่ยังเปิด |
+| R4-m1 | Minor | `commands.py:526-545` | `python3 -m scripts.sdlc_trace export --out F` และ `-c runpy` ไม่ถูกนับเป็นเขียน (ทุก base) แผน §13 ไม่ระบุเป็นข้อจำกัด | จดใน §12/§13 หรือรองรับ `-m` |
+| R4-m2 | Minor | `commands.py:263-272` | redirect ที่อยู่นอกอาร์กิวเมนต์ของ wrapper หลุด: `bash -c 'echo x' > FILE`, `sh -c '...' 2>FILE` (ทุก base ไม่ใช่ regression) | รวมกับ R4-B3 |
+| R4-m3 | Minor | `commands.py` (สแกน `$'..'`, `\<newline>`, brace/variable) | `echo x > $'FILE'`, `echo x \<newline>> FILE`, `> {FILE,/dev/null}`, `> $T` ยังหลุด (ทุก base) | จดเป็นข้อจำกัดที่ยอมรับใน threat model |
+| R4-m4 | Minor | `commands.py:176` | `2>&1>FILE` (fd ต่อกับ `>` ถัดไป) ได้ target ว่างและเข้า unreadable ตรวจเฉพาะ FILE ที่ protected ว่าบล็อกอยู่แล้ว ยังไม่ได้ยืนยันว่า FILE ปกติถูกบล็อกผิดหรือไม่ | เพิ่ม test รูปนี้ |
+
+ตรวจแล้วไม่พบปัญหา: sentinel injection (`\x01`, U+FFFD) ใน posix/PowerShell/cmd, `echo ">x" >y`, escape `\>`, backtick ของ PowerShell, `^>` ใน cmd ที่อยู่ใน shell เดียวกัน, here-doc/here-string ติดคำสั่ง, `2>&1`/`>&2`/`&>/dev/null`/`>&-`, `>&` และ `1>& FILE` มีช่องว่าง, หลาย redirect ต่อ segment, `{fd}>`, `--o`/`--ou`/`--out=`/ซ้ำ/`sdlc_hook.py traces export`, prefix `A=1`/`env A=1`/`sudo`/`nohup`/`time`/`nice`/`command`/`exec`, การรัน `./scripts/sdlc_trace.py` และ path เต็ม, `git commit -m "a > b"` และคำสั่งทั่วไปอีกราว 150 แบบไม่มี false positive นอกจาก R4-M1
+
+## Council Pressure-Test (รอบ 4)
+- **Contrarian (เก็บไว้ตามต้นฉบับ):** "ทุกรอบแก้ด้วยการทำ parser ให้ฉลาดขึ้นแล้วเกิด regression ใหม่ที่ corpus ของผู้แก้ไม่มี รอบนี้เกิดจากการเปลี่ยนจาก whitespace-split (ปลอดภัยแบบเผื่อ) เป็น scanner ที่แม่นแต่ผิดเมื่อ shell ซับซ้อนกว่าที่ scanner รู้"
+- **Executor:** ทำให้ผลใหม่เป็น union กับผลแบบเดิม (whitespace-split) จึงไม่มี case ที่ base บล็อกแล้วหลุด แล้วค่อยลด false positive ทีละรูป
+- **Blind-spot check:** ทุก test และ corpus ยังเทียบกับ parser ของ guard เอง ไม่ใช่ bash/pwsh/cmd จริง ผู้แก้ควรมี differential corpus ที่ผูกกับ base เป็น test ใน repo (ไม่ใช่เฉพาะผลสรุปในเอกสาร)
+- **Next step:** แก้ R4-B1 ถึง R4-B3 โดยใช้ union กับ base, แก้ R4-M1, เพิ่ม regression test ที่ revert แล้วล้ม, แล้วตรวจรอบ 5 เฉพาะ delta
+
+### ผลรอบที่ 4 (`f4f8476`): `blocked_security` จากผู้ตรวจทั้งสอง
+- **ผู้ตรวจ security:** Blocker 2 (S4-01 quote ไม่ปิดหรือคอมเมนต์ที่มี apostrophe ทำให้ redirect จริงไม่มีเครื่องหมาย, S4-02 การต่อบรรทัดหลัง operator) · Medium 2 (S4-03 `>>|`, `>!`, `>>!`, S4-04 operator ที่ติดกับคำก่อนหน้า) · Low 1 (S4-05 false positive ของ `<&N`) การสุ่ม 150,000 คำสั่งพบ 7,176 กรณีที่ base บล็อกแล้ว `f4f8476` ปล่อย
+- **ผู้ตรวจโค้ด:** Blocker 3 (R4-B1 wrapper ของ `export --out`, R4-B2 คอมเมนต์และ ANSI-C quoting, R4-B3 `cmd /c ... ^>`), Major 3 (R4-M1 `<&N`, R4-M2 test ไม่ยึดการแก้, R4-M3 ข้อความเกินจริง)
+- **แก้แล้วในรอบ 5:** ดู §14 ของแผน (รวมผลกับวิธีเดิมเพื่อให้เพิ่มได้อย่างเดียว) ผู้ตรวจรอบ 5 ต้องตรวจซ้ำเฉพาะ delta ตาราง Gate 3 ยังเป็น Pending

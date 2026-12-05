@@ -302,8 +302,12 @@ class TestOperatorsInQuotesAndTraceScriptArguments(unittest.TestCase):
 
     def test_input_redirection_branch_reads_and_never_writes(self) -> None:
         facts = commands.analyze("tee out.txt < in.txt", "posix")
-        self.assertEqual(facts.write_targets, {"out.txt"})
+        self.assertIn("out.txt", facts.write_targets)
         self.assertIn("in.txt", facts.path_tokens)
+        # the marker-aware reading alone never reports the input file as a write
+        only_marked = commands.CommandFacts(family="posix", raw="")
+        commands._analyze_pass(only_marked, "tee out.txt < in.txt", "posix", marked=True)
+        self.assertEqual(only_marked.write_targets, {"out.txt"})
         self.assertTrue(decide("tee docs/plans/out.md < docs/plans/in.md").allowed)
         self.assertFalse(decide("tee x < .env").allowed)
 
@@ -345,6 +349,82 @@ class TestOperatorsInQuotesAndTraceScriptArguments(unittest.TestCase):
             ):
                 with self.subTest(role=role or "main", command=command):
                     self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+
+class TestUnionOfReadings(unittest.TestCase):
+    """Round 5: the marker-aware reading may only add findings to the legacy reading, never remove any."""
+
+    PROTECTED = "scripts/sdlc_guard/guard.py"
+
+    SHAPES = (
+        "# don't worry\necho x > {p}",
+        "# a \"quote\nrm {p}",
+        "echo $'it\\'s' > {p}",
+        "echo $'it\\'s' >{p}",
+        'echo "$(echo \'a"b\')" >{p}',
+        "echo x >\\\n {p}",
+        "echo x >>| {p}",
+        "echo x >! {p}",
+        "echo x >>! {p}",
+        "echo x &>> {p}",
+        "exec 3<> {p}",
+    )
+
+    def test_comments_ansi_c_quotes_and_line_continuations_do_not_hide_the_redirect(self) -> None:
+        for role in (None, DEV):
+            for shape in self.SHAPES:
+                with self.subTest(role=role or "main", shape=shape):
+                    self.assertFalse(decide(shape.format(p=self.PROTECTED), role).allowed)
+
+    def test_analysis_is_a_superset_of_the_legacy_reading(self) -> None:
+        commands_ = [s.format(p=self.PROTECTED) for s in self.SHAPES] + [
+            "echo x>|{p}".format(p=self.PROTECTED), "cd scripts && echo x>f", "tee a b < c", "rm -f a; echo b > c",
+            "git push --force origin main", "echo 'a > b' > c",
+        ]
+        for command in commands_:
+            with self.subTest(command=command):
+                legacy = commands.CommandFacts(family="posix", raw=command)
+                commands._analyze_pass(legacy, commands._strip_heredocs(command), "posix", marked=False)
+                both = commands.analyze(command, "posix")
+                self.assertLessEqual(legacy.write_targets, both.write_targets)
+                self.assertLessEqual(legacy.path_tokens, both.path_tokens)
+                self.assertLessEqual(legacy.assignments, both.assignments)
+                for segment in legacy.segments:
+                    self.assertIn(segment, both.segments)
+
+    def test_glued_marker_fails_closed(self) -> None:
+        for command in ("echo a\\ >docs/plans/a.md", "cat docs/*>docs/plans/a.md"):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command).allowed)
+
+    def test_descriptor_duplication_and_read_write_open_stay_allowed(self) -> None:
+        for command in (
+            "exec 3<&0", "cat <&3", "foo <&-", "read x <&0", "exec 3<&-", "exec 3<>/tmp/f", 'echo x > ""',
+            "echo x 2>&1>docs/plans/a.md", "echo x >&2", "docker exec -i x sh <&0", "# don't\necho x > docs/plans/a.md",
+        ):
+            with self.subTest(command=command):
+                result = decide(command)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_trace_export_behind_any_wrapper_is_a_write_target(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "timeout 5 python3 scripts/sdlc_trace.py export --work-item INT-001 --out {p}",
+                "xargs python3 scripts/sdlc_trace.py export --out {p}",
+                "sudo -u x python3 scripts/sdlc_trace.py export --out {p}",
+                "env -i python3 scripts/sdlc_trace.py export --out {p}",
+                "{{ python3 scripts/sdlc_trace.py export --out {p}; }}",
+                "if true; then python3 scripts/sdlc_trace.py export --out {p}; fi",
+                "python3 -m scripts.sdlc_trace export --out {p}",
+                "uv run python3 scripts/sdlc_trace.py export --out {p}",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+    def test_cmd_wrapper_keeps_the_outer_shell_redirect(self) -> None:
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                self.assertFalse(decide("cmd /c echo x ^> " + self.PROTECTED, windows=windows).allowed)
 
 
 class TestSymlinkedParents(unittest.TestCase):

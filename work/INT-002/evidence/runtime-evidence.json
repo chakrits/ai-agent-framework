@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "runtime_id": "webapp",
+  "commit_sha": "7b7bbfd882adada948cde78529e5c899c471f889",
+  "work_item_id": "INT-002",
+  "command_id": "landing-smoke-v1",
+  "exit_code": 0,
+  "evidence_ref": "landing-smoke.json",
+  "evidence_sha256": "8986ccec50b85a8f841fb0f62fc0032fcdd15d5bc7ce83f1f896106fe90af3aa"
+}

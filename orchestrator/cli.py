@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from orchestrator.api.handlers import OrchestratorService
+from orchestrator.core.runtime_evidence import verify_runtime_evidence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,7 +37,20 @@ def main() -> int:
     p_band.add_argument("--baseline", nargs="+", type=float, required=True)
     p_band.add_argument("--observed", type=float, required=True)
 
+    p_evidence = sub.add_parser("verify-runtime-evidence", help="Verify a local runtime checkout and its evidence")
+    p_evidence.add_argument("--registry", type=Path, required=True)
+    p_evidence.add_argument("--evidence", type=Path, required=True)
+    p_evidence.add_argument("--checkout", type=Path, required=True)
+    p_evidence.add_argument("--local-origin-root", type=Path, required=True)
+
     args = parser.parse_args()
+    if args.cmd == "verify-runtime-evidence":
+        status, result = verify_runtime_evidence(
+            REPO_ROOT, args.registry, args.evidence, args.checkout, args.local_origin_root
+        )
+        print(json.dumps(result, indent=2))
+        return status
+
     svc = OrchestratorService(repo_root=REPO_ROOT)
 
     if args.cmd == "agents":

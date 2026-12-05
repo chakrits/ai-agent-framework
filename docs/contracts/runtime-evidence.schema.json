@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-sdlc-framework.local/contracts/runtime-evidence.schema.json",
+  "title": "Runtime Smoke Evidence",
+  "description": "Shape of a recorded runtime smoke result. The runtime verifier checks path containment, artifact integrity and Git identity separately.",
+  "type": "object",
+  "required": [
+    "version",
+    "runtime_id",
+    "commit_sha",
+    "work_item_id",
+    "command_id",
+    "evidence_sha256",
+    "exit_code",
+    "evidence_ref"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "runtime_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "work_item_id": {
+      "type": "string",
+      "pattern": "^INT-[0-9]{3,}$"
+    },
+    "command_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "evidence_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "exit_code": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "evidence_ref": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

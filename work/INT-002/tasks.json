@@ -1,0 +1,37 @@
+{
+  "intent_ref": "INT-002",
+  "spec_ref": "SPEC-002",
+  "test_report_ref": "QAR-002",
+  "tasks": [
+    {
+      "task_id": "TASK-001",
+      "title": "Validate landing page with the approved target test oracle",
+      "fs_refs": [
+        "FS-001"
+      ],
+      "test_refs": [
+        "TC-HC-001",
+        "TC-NEG-001"
+      ],
+      "status": "in_progress",
+      "passes": false,
+      "verification_cmd": "python3 scripts/verify_landing.py",
+      "evidence": "Pinned oracle ec4a0581e9199fc755313de685907eee046fdf22 returned Red before HTML. The independent reviewer reran the clean 7b7bbfd882adada948cde78529e5c899c471f889 checkout: exit 0, 1 test, 0 failures/errors/skips. See evidence/independent-pilot-review.md."
+    },
+    {
+      "task_id": "TASK-002",
+      "title": "Verify local checkout and runtime evidence",
+      "fs_refs": [
+        "FS-002"
+      ],
+      "test_refs": [
+        "TC-HC-002",
+        "TC-NEG-002"
+      ],
+      "status": "in_progress",
+      "passes": false,
+      "verification_cmd": "python3 -m unittest discover -s tests -p test_runtime_evidence.py -v",
+      "evidence": "Thirteen targeted tests passed. The live CLI verified both checkout and evidence for 7b7bbfd882adada948cde78529e5c899c471f889; see evidence/runtime-evidence.json. Protected contract review and framework Gate 3 evidence remain pending."
+    }
+  ]
+}

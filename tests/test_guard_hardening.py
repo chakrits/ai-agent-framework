@@ -1,0 +1,596 @@
+"""Guard hardening (PLAN-013): directory tracking, role rules, source-only package loading, launcher and allow list."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from sdlc_guard import commands, guard, paths, trace_hooks  # noqa: E402
+
+POLICY = guard.load_policy()
+DEV = "dev-coding-agent"
+MARKER = "PLANTED-MODULE-RAN"
+
+
+def decide(command: str, role: str | None = None, *, tool: str = "Bash", windows: bool = False, env: dict | None = None):
+    repo = "C:/r" if windows else "/r"
+    payload = {"tool_name": tool, "cwd": repo, "tool_input": {"command": command}}
+    if role:
+        payload["agent_type"] = role
+    return guard.decide(guard.parse_event(payload), POLICY, env or {}, repo, windows, lambda _rel: False)
+
+
+def decide_write(path: str, role: str | None = None, env: dict | None = None, worktree_tracked: set | None = None):
+    payload = {"tool_name": "Write", "cwd": "/r", "tool_input": {"file_path": path, "content": "x"}}
+    if role:
+        payload["agent_type"] = role
+    in_worktree = (lambda _name: lambda rel: rel in (worktree_tracked or set())) if worktree_tracked is not None else None
+    return guard.decide(guard.parse_event(payload), POLICY, env or {}, "/r", False, lambda _rel: False, in_worktree)
+
+
+class TestDirectoryTracking(unittest.TestCase):
+    """W1: a relative write after a directory change must be judged against the new directory."""
+
+    BLOCKED_POSIX = (
+        "cd scripts/sdlc_guard && echo x > n.py",
+        "cd scripts && echo x > sdlc_guard/n.py",
+        "pushd scripts/sdlc_guard && echo x > n.py",
+        "cd scripts/sdlc_guard; cp ../doctor.py n.py",
+        "(cd scripts/sdlc_guard && echo x > n.py)",
+        "cd scripts && cd sdlc_guard && echo x > n.py",
+        "cd docs/contracts && echo x > n.json",
+        "cd /r/scripts/sdlc_guard && echo x > n.py",
+        "git -C scripts/sdlc_guard checkout -- guard.py",
+        "chdir scripts/sdlc_guard && echo x > n.py",
+    )
+    ALLOWED_POSIX = (
+        "cd tests && python3 -m unittest",
+        "cd docs/plans && echo x > note.md",
+        "cd scripts && cat doctor.py",
+        "git -C docs status",
+        "cd tests && cd .. && echo x > docs/plans/a.md",
+    )
+
+    def test_dev_agent_is_blocked_by_relative_writes_after_cd(self) -> None:
+        for command in self.BLOCKED_POSIX:
+            with self.subTest(command=command):
+                self.assertFalse(decide(command, DEV).allowed)
+
+    DECOYS = (
+        "cd no-such-dir; echo x > scripts/sdlc_guard/n.py",
+        "cd no-such-dir || echo x > scripts/sdlc_guard/n.py",
+        "(cd tests); echo x > docs/contracts/n.json",
+        "cd tests | cat; echo x > scripts/qa_report.py",
+        "cd tests & echo x > .github/workflows/n.yml",
+        "cd tests && true; echo x > scripts/sdlc_guard/n.py",
+    )
+
+    def test_a_directory_change_that_may_not_happen_never_hides_the_original_path(self) -> None:
+        for command in self.DECOYS:
+            with self.subTest(command=command):
+                self.assertFalse(decide(command, DEV).allowed)
+        for command in self.DECOYS:
+            if "qa_report" in command or "workflows" in command:
+                continue  # ci_gate rules are specific to the dev agent
+            with self.subTest(command=command, role="main"):
+                self.assertFalse(decide(command, None).allowed)
+
+    def test_block_message_tells_how_to_proceed(self) -> None:
+        result = decide('cd "$W" && echo x > out.txt', DEV)
+        self.assertIn("repository root", result.reason)
+
+    def test_dev_agent_keeps_legitimate_directory_changes(self) -> None:
+        for command in self.ALLOWED_POSIX:
+            with self.subTest(command=command):
+                result = decide(command, DEV)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_unknown_directory_fails_closed_for_dev_agent_only(self) -> None:
+        for command in ('cd "$W" && echo x > out.txt', "cd && echo x > out.txt", "cd - && echo x > out.txt", "cd ~ && echo x > out.txt"):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command, DEV).allowed)
+                self.assertTrue(decide(command, None).allowed)
+        self.assertTrue(decide('cd "$W" && cat out.txt', DEV).allowed)  # reads are not writes
+
+    def test_main_session_command_shapes_still_pass(self) -> None:
+        shapes = (
+            'cd "$W" || exit 1',
+            'S="$HOME/scratch"; mkdir -p "$S/p"; echo x > "$S/p/out.md"',
+            'git -C "$M" fetch -q origin',
+            'cd "$W" && git status --short && echo x > "$S/body.md"',
+            "cat > \"$S/plan.md\" <<'EOF'\ncd scripts/sdlc_guard && echo x > n.py\nEOF",
+            "python3 -I - <<'EOF'\nprint(1)\nEOF",
+        )
+        for command in shapes:
+            with self.subTest(command=command):
+                for role in (None, DEV):
+                    result = decide(command, role)
+                    if role is None or "$W" not in command and "$S" not in command and "$M" not in command:
+                        self.assertTrue(result.allowed, result.reason)
+
+    def test_main_session_is_blocked_by_resolved_protected_targets(self) -> None:
+        for command in ("cd scripts/sdlc_guard && echo x > n.py", "cd docs/contracts && echo x > n.json"):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command, None).allowed)
+
+    def test_powershell_and_cmd_directory_changes(self) -> None:
+        cases = (
+            ("PowerShell", "Set-Location scripts\\sdlc_guard; Set-Content n.py x"),
+            ("PowerShell", "sl scripts\\sdlc_guard; 'x' | Out-File n.py"),
+            ("PowerShell", "Push-Location docs\\contracts; Set-Content n.json x"),
+        )
+        for tool, command in cases:
+            with self.subTest(command=command):
+                result = decide(command, DEV, tool=tool, windows=True)
+                self.assertFalse(result.allowed)
+
+
+class TestCmdDirectoryTracking(unittest.TestCase):
+    def test_cmd_cd_with_drive_switch_resolves_following_deletes(self) -> None:
+        facts = commands.analyze("cd /d scripts\\sdlc_guard && del n.py", "cmd")
+        resolved = {paths.canonical(t, windows_host=True).casefold() for t in facts.write_targets}
+        self.assertIn("scripts/sdlc_guard/n.py", resolved)
+
+    def test_cmd_unknown_directory_is_unresolved(self) -> None:
+        self.assertEqual(commands.analyze("cd %TARGET% && del n.py", "cmd").unresolved_writes, {"n.py"})
+
+
+class TestRuleScope(unittest.TestCase):
+    """Amendment A1: the rules must reach worktree paths and roles the policy does not list."""
+
+    def test_paths_under_worktrees_are_judged_like_the_repository_root(self) -> None:
+        wt = "/r/.worktrees/X/"
+        for path in ("scripts/sdlc_guard/guard.py", "docs/contracts/tasks.schema.json", ".githooks/pre-commit"):
+            for role in (None, DEV):
+                with self.subTest(path=path, role=role or "main"):
+                    self.assertFalse(decide_write(wt + path, role).allowed)
+        self.assertTrue(decide_write(wt + "docs/plans/plan-999.md").allowed)
+        self.assertFalse(decide_write(wt + "scripts/qa_report.py", DEV).allowed)
+
+    def test_committed_tests_of_a_worktree_are_protected_by_that_worktrees_index(self) -> None:
+        tracked = {"tests/test_only_on_this_branch.py"}
+        self.assertFalse(decide_write("/r/.worktrees/X/tests/test_only_on_this_branch.py", DEV, worktree_tracked=tracked).allowed)
+        self.assertTrue(decide_write("/r/.worktrees/X/tests/test_brand_new.py", DEV, worktree_tracked=tracked).allowed)
+
+    def test_relative_commands_inside_a_worktree_are_judged_there(self) -> None:
+        payload = {"tool_name": "Bash", "cwd": "/r/.worktrees/X", "agent_type": DEV, "tool_input": {"command": "echo x > scripts/sdlc_guard/n.py"}}
+        result = guard.decide(guard.parse_event(payload), POLICY, {}, "/r", False, lambda _rel: False)
+        self.assertFalse(result.allowed)
+
+    def test_worktree_paths_to_repo_relative(self) -> None:
+        rel, _ = paths.to_repo_relative("/r/.worktrees/X/scripts/doctor.py", repo_root="/r", cwd="/r", windows_host=False)
+        self.assertEqual(rel, "scripts/doctor.py")
+        rel, _ = paths.to_repo_relative("/r/.worktrees/X", repo_root="/r", cwd="/r", windows_host=False)
+        self.assertEqual(rel, ".worktrees/X")
+
+    def test_roles_missing_from_the_policy_follow_the_default_role(self) -> None:
+        for role in ("general-purpose", "Explore", "myplugin:some-agent"):
+            with self.subTest(role=role):
+                self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role).allowed)
+                self.assertTrue(decide_write("docs/plans/plan-999.md", role).allowed)
+                self.assertTrue(decide_write("scripts/sdlc_guard/guard.py", role, env={"SDLC_ALLOW_PROTECTED_TOOLS": "1"}).allowed)
+
+    def test_roles_listed_in_the_policy_keep_their_own_rules(self) -> None:
+        # PLAN-015 lists the specialist agents with their own write scopes; they do not fall back to the default role.
+        for role in ("code-reviewer-agent", "qa-function-agent"):
+            with self.subTest(role=role):
+                self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role).allowed)
+                self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", role, env={"SDLC_ALLOW_PROTECTED_TOOLS": "1"}).allowed)
+
+
+class TestRoleRules(unittest.TestCase):
+    """W2 and W6."""
+
+    def test_main_session_cannot_write_protected_paths_with_tools(self) -> None:
+        for path in ("docs/contracts/tasks.schema.json", "scripts/sdlc_guard/guard.py", "scripts/bin/sdlc-hook", ".githooks/pre-commit"):
+            with self.subTest(path=path):
+                self.assertFalse(decide_write(path).allowed)
+
+    def test_main_session_cannot_write_trace_configuration_with_tools(self) -> None:
+        for role in (None, "general-purpose"):
+            for path in (".sdlc/trace.json", ".sdlc/traces/x.jsonl", ".sdlc/state/x.json"):
+                with self.subTest(role=role or "main", path=path):
+                    self.assertFalse(decide_write(path, role).allowed)
+
+    def test_main_session_keeps_normal_writes_and_local_state(self) -> None:
+        for path in ("docs/plans/plan-999.md", "tests/test_new.py", "work/INT-099/spec.md", ".sdlc/security/note.md"):
+            with self.subTest(path=path):
+                result = decide_write(path)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_human_override_reaches_main_session_but_never_the_dev_agent(self) -> None:
+        env = {"SDLC_ALLOW_PROTECTED_TOOLS": "1"}
+        self.assertTrue(decide_write("scripts/sdlc_guard/guard.py", env=env).allowed)
+        self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", DEV, env=env).allowed)
+
+    def test_the_commit_override_does_not_open_tool_writes_and_agents_cannot_set_the_tool_override(self) -> None:
+        self.assertFalse(decide_write("scripts/sdlc_guard/guard.py", env={"SDLC_ALLOW_PROTECTED": "1"}).allowed)
+        for role in (None, DEV):
+            with self.subTest(role=role or "main"):
+                self.assertFalse(decide("SDLC_ALLOW_PROTECTED_TOOLS=1 true", role).allowed)
+
+    def test_ci_gate_scripts_are_closed_to_the_dev_agent(self) -> None:
+        for path in ("scripts/qa_report.py", "scripts/validate_work_item.py", "scripts/validate-contracts.py", "scripts/new_helper.py"):
+            with self.subTest(path=path):
+                self.assertFalse(decide_write(path, DEV).allowed)
+        self.assertTrue(decide_write("tests/test_new_file.py", DEV).allowed)
+
+
+class TestGluedRedirectsAndTraceExport(unittest.TestCase):
+    """S2-08 and S2-01: redirects written without spaces, and the trace export output file, are writes."""
+
+    GLUED = (
+        "echo x>scripts/sdlc_guard/guard.py",
+        "echo x>>scripts/sdlc_guard/guard.py",
+        "echo x>|scripts/sdlc_guard/guard.py",
+        "echo x>&scripts/sdlc_guard/guard.py",
+        'echo x>"scripts/sdlc_guard/guard.py"',
+        "echo x 2>scripts/sdlc_guard/guard.py",
+        "echo x &>scripts/sdlc_guard/guard.py",
+        "cd scripts/sdlc_guard&&echo x>guard.py",
+    )
+
+    def test_glued_redirects_to_protected_paths_are_blocked_for_main_session(self) -> None:
+        for command in self.GLUED:
+            with self.subTest(command=command):
+                self.assertFalse(decide(command).allowed)
+
+    def test_glued_redirects_reading_or_writing_secrets_are_blocked(self) -> None:
+        for role in (None, DEV):
+            for command in ("echo x>.env", "cat<.env", "cat < .env"):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command, role).allowed)
+
+    def test_glued_redirects_to_ordinary_paths_and_descriptors_still_pass(self) -> None:
+        for command in (
+            "echo x>docs/plans/a.md",
+            "echo x>>docs/plans/a.md",
+            "python3 -m unittest 2>&1",
+            "python3 -m unittest>/dev/null",
+            "echo x>&2",
+            'echo "a>b"',
+            "cat <<EOF\nbody\nEOF",
+            "diff <(ls) <(ls)",
+        ):
+            with self.subTest(command=command):
+                result = decide(command)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_trace_export_output_file_is_a_write_target(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --out scripts/sdlc_guard/guard.py",
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --out=.claude/settings.json",
+                "python3 scripts/sdlc_trace.py export --out .githooks/pre-commit --work-item INT-001",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command, role).allowed)
+        self.assertTrue(decide("python3 scripts/sdlc_trace.py export --work-item INT-001 --out docs/plans/trace.md").allowed)
+        self.assertTrue(decide("python3 scripts/sdlc_trace.py summary --work-item INT-001").allowed)
+
+
+class TestOperatorsInQuotesAndTraceScriptArguments(unittest.TestCase):
+    """Round 4: an operator-like word in quotes never hides a real redirect, the trace export rule applies only to a
+    real run of the script, and redirects without a readable target fail closed."""
+
+    PROTECTED = "scripts/sdlc_guard/guard.py"
+
+    def test_quoted_or_escaped_operators_do_not_swallow_the_real_redirect(self) -> None:
+        shapes = (
+            'echo "<" > {p}', "echo \\< >{p}", 'echo ">|" >{p}', 'echo ">">{p}', "echo '>'>{p}",
+            'echo "<" >{p}', 'echo "a > b" >{p}', "echo '<' >> {p}",
+        )
+        for role in (None, DEV):
+            for shape in shapes:
+                with self.subTest(role=role or "main", shape=shape):
+                    self.assertFalse(decide(shape.format(p=self.PROTECTED), role).allowed)
+
+    def test_quoted_operators_in_other_shell_families(self) -> None:
+        for command in ('echo ">">{p}', 'echo "<" > {p}'):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command.format(p=self.PROTECTED), tool="PowerShell", windows=True).allowed)
+        self.assertFalse(decide('cmd /c echo ^>>{p}'.format(p=self.PROTECTED), windows=True).allowed)
+
+    def test_a_quoted_operator_alone_is_not_a_redirect(self) -> None:
+        for command in ('echo "<"', "echo '>' docs/plans/a.md", 'git commit -m "a > b"', 'echo "x" > docs/plans/a.md'):
+            with self.subTest(command=command):
+                result = decide(command)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_input_redirection_branch_reads_and_never_writes(self) -> None:
+        facts = commands.analyze("tee out.txt < in.txt", "posix")
+        self.assertIn("out.txt", facts.write_targets)
+        self.assertIn("in.txt", facts.path_tokens)
+        # the marker-aware reading alone never reports the input file as a write
+        only_marked = commands.CommandFacts(family="posix", raw="")
+        commands._analyze_pass(only_marked, "tee out.txt < in.txt", "posix", marked=True)
+        self.assertEqual(only_marked.write_targets, {"out.txt"})
+        self.assertTrue(decide("tee docs/plans/out.md < docs/plans/in.md").allowed)
+        self.assertFalse(decide("tee x < .env").allowed)
+
+    def test_spaced_and_glued_ampersand_redirects_write_the_file(self) -> None:
+        for role in (None, DEV):
+            for shape in ("echo x >& {p}", "echo x 1>& {p}", "echo x>&{p}", "bash -c 'echo x >& {p}'", "tee<<<x {p}", "tee <<<x {p}"):
+                with self.subTest(role=role or "main", shape=shape):
+                    self.assertFalse(decide(shape.format(p=self.PROTECTED), role).allowed)
+        for command in ("echo x >&2", "echo x >& 2", "echo x 2>&1", "echo x >&-"):
+            with self.subTest(command=command):
+                self.assertTrue(decide(command).allowed)
+
+    def test_redirect_without_a_readable_target_fails_closed(self) -> None:
+        for command in ("echo x >", "echo x >>", "cat <", "echo x > > docs/plans/a.md"):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command).allowed)
+
+    def test_trace_export_only_counts_when_the_script_is_actually_run(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "rm {p} sdlc_trace.py export --out /tmp/x",
+                "tee {p} sdlc_trace.py export",
+                "sed -i s/a/b/ {p} sdlc_trace.py export --out=/tmp/x",
+                "touch {p} scripts/sdlc_trace.py export --out /tmp/x",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+    def test_trace_export_abbreviations_repeats_and_hook_entry_are_write_targets(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --ou {p}",
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --o {p}",
+                "python3 scripts/sdlc_trace.py export --work-item INT-001 --ou={p}",
+                "python3 scripts/sdlc_trace.py export --out /tmp/a --out {p} --work-item INT-001",
+                "python3 scripts/sdlc_trace.py export --out {p} --out /tmp/a --work-item INT-001",
+                "python3 scripts/sdlc_hook.py traces export --work-item INT-001 --out {p}",
+                "py -3 scripts/sdlc_trace.py export --work-item INT-001 --out {p}",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+
+class TestUnionOfReadings(unittest.TestCase):
+    """Round 5: the marker-aware reading may only add findings to the legacy reading, never remove any."""
+
+    PROTECTED = "scripts/sdlc_guard/guard.py"
+
+    SHAPES = (
+        "# don't worry\necho x > {p}",
+        "# a \"quote\nrm {p}",
+        "echo $'it\\'s' > {p}",
+        "echo $'it\\'s' >{p}",
+        'echo "$(echo \'a"b\')" >{p}',
+        "echo x >\\\n {p}",
+        "echo x >>| {p}",
+        "echo x >! {p}",
+        "echo x >>! {p}",
+        "echo x &>> {p}",
+        "exec 3<> {p}",
+    )
+
+    def test_comments_ansi_c_quotes_and_line_continuations_do_not_hide_the_redirect(self) -> None:
+        for role in (None, DEV):
+            for shape in self.SHAPES:
+                with self.subTest(role=role or "main", shape=shape):
+                    self.assertFalse(decide(shape.format(p=self.PROTECTED), role).allowed)
+
+    def test_analysis_is_a_superset_of_the_legacy_reading(self) -> None:
+        commands_ = [s.format(p=self.PROTECTED) for s in self.SHAPES] + [
+            "echo x>|{p}".format(p=self.PROTECTED), "cd scripts && echo x>f", "tee a b < c", "rm -f a; echo b > c",
+            "git push --force origin main", "echo 'a > b' > c",
+        ]
+        for command in commands_:
+            with self.subTest(command=command):
+                legacy = commands.CommandFacts(family="posix", raw=command)
+                commands._analyze_pass(legacy, commands._strip_heredocs(command), "posix", marked=False)
+                both = commands.analyze(command, "posix")
+                self.assertLessEqual(legacy.write_targets, both.write_targets)
+                self.assertLessEqual(legacy.path_tokens, both.path_tokens)
+                self.assertLessEqual(legacy.assignments, both.assignments)
+                for segment in legacy.segments:
+                    self.assertIn(segment, both.segments)
+
+    def test_glued_marker_fails_closed(self) -> None:
+        for command in ("echo a\\ >docs/plans/a.md", "cat docs/*>docs/plans/a.md"):
+            with self.subTest(command=command):
+                self.assertFalse(decide(command).allowed)
+
+    def test_descriptor_duplication_and_read_write_open_stay_allowed(self) -> None:
+        for command in (
+            "exec 3<&0", "cat <&3", "foo <&-", "read x <&0", "exec 3<&-", "exec 3<>/tmp/f", 'echo x > ""',
+            "echo x 2>&1>docs/plans/a.md", "echo x >&2", "docker exec -i x sh <&0", "# don't\necho x > docs/plans/a.md",
+        ):
+            with self.subTest(command=command):
+                result = decide(command)
+                self.assertTrue(result.allowed, result.reason)
+
+    def test_trace_export_behind_any_wrapper_is_a_write_target(self) -> None:
+        for role in (None, DEV):
+            for command in (
+                "timeout 5 python3 scripts/sdlc_trace.py export --work-item INT-001 --out {p}",
+                "xargs python3 scripts/sdlc_trace.py export --out {p}",
+                "sudo -u x python3 scripts/sdlc_trace.py export --out {p}",
+                "env -i python3 scripts/sdlc_trace.py export --out {p}",
+                "{{ python3 scripts/sdlc_trace.py export --out {p}; }}",
+                "if true; then python3 scripts/sdlc_trace.py export --out {p}; fi",
+                "python3 -m scripts.sdlc_trace export --out {p}",
+                "uv run python3 scripts/sdlc_trace.py export --out {p}",
+            ):
+                with self.subTest(role=role or "main", command=command):
+                    self.assertFalse(decide(command.format(p=self.PROTECTED), role).allowed)
+
+    def test_cmd_wrapper_keeps_the_outer_shell_redirect(self) -> None:
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                self.assertFalse(decide("cmd /c echo x ^> " + self.PROTECTED, windows=windows).allowed)
+
+
+class TestSymlinkedParents(unittest.TestCase):
+    """S2-04: a symlinked parent directory must not hide a protected target when the file does not exist yet."""
+
+    @unittest.skipIf(os.name == "nt", "directory symlinks need extra privileges on Windows")
+    def test_new_file_below_a_symlinked_directory_is_judged_by_its_real_location(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts" / "sdlc_guard").mkdir(parents=True)
+            (root / ".sdlc" / "security").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "link").symlink_to(root / "scripts", target_is_directory=True)
+            (root / ".sdlc" / "security" / "up").symlink_to(root / ".sdlc", target_is_directory=True)
+            (root / "docs" / "ok").symlink_to(root / "docs", target_is_directory=True)
+
+            def write(path: Path, role: str | None = None):
+                payload = {"tool_name": "Write", "cwd": str(root), "tool_input": {"file_path": str(path), "content": "x"}}
+                if role:
+                    payload["agent_type"] = role
+                return guard.decide(guard.parse_event(payload), POLICY, {}, str(root), False, lambda _rel: False)
+
+            self.assertFalse(write(root / "link" / "sdlc_guard" / "new.py").allowed)
+            self.assertFalse(write(root / ".sdlc" / "security" / "up" / "new.json").allowed)
+            self.assertFalse(write(root / "link" / "new_helper.py", DEV).allowed)
+            self.assertTrue(write(root / "docs" / "ok" / "new.md").allowed)
+            self.assertTrue(write(root / ".sdlc" / "security" / "note.md").allowed)
+
+
+class TestAllowList(unittest.TestCase):
+    """W4: no pattern may run any script under scripts/ or evals/ without asking."""
+
+    def test_no_wildcard_over_script_directories(self) -> None:
+        for entry in trace_hooks.CLAUDE_PERMISSIONS_ALLOW:
+            with self.subTest(entry=entry):
+                self.assertFalse(entry.endswith("scripts/*)") or entry.endswith("evals/*)"), entry)
+
+    def test_script_entries_are_exact_or_take_arguments_after_a_space(self) -> None:
+        pattern = re.compile(r"^Bash\((python3|python|py -3) ((?:scripts|evals)/[A-Za-z0-9_.-]+\.py(?: --mode contract)?)( \*)?\)$")
+        seen = set()
+        for entry in trace_hooks.CLAUDE_PERMISSIONS_ALLOW:
+            if "scripts/" in entry.replace("scripts/bin/sdlc-hook", "") or "evals/" in entry:
+                with self.subTest(entry=entry):
+                    match = pattern.match(entry)
+                    self.assertIsNotNone(match, entry)
+                    seen.add(match.group(2))
+        self.assertEqual(seen, set(trace_hooks._ALLOWED_SCRIPTS))
+        self.assertFalse(any("run_evals.py *" in e or e.endswith("run_evals.py)") for e in trace_hooks.CLAUDE_PERMISSIONS_ALLOW))
+
+    def test_named_scripts_and_unittest_stay_allowed(self) -> None:
+        allowed = " ".join(trace_hooks.CLAUDE_PERMISSIONS_ALLOW)
+        for needle in ("scripts/sdlc_trace.py", "scripts/validate-contracts.py", "scripts/validate_work_item.py", "evals/run_evals.py", "-m unittest"):
+            self.assertIn(needle, allowed)
+
+    def test_generated_settings_match(self) -> None:
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["permissions"]["allow"], list(trace_hooks.CLAUDE_PERMISSIONS_ALLOW))
+
+
+class TestLauncherCmd(unittest.TestCase):
+    """W5: the Windows launcher must not search the current directory for the interpreter."""
+
+    def test_cmd_launcher_disables_current_directory_lookup_first(self) -> None:
+        text = (ROOT / "scripts" / "bin" / "sdlc-hook.cmd").read_text(encoding="utf-8")
+        flag = text.find("NoDefaultCurrentDirectoryInExePath")
+        first_call = min(i for i in (text.find("py -3 "), text.find("python -"), text.find("python3 -")) if i >= 0)
+        self.assertGreaterEqual(flag, 0)
+        self.assertLess(flag, first_call)
+
+
+@unittest.skipUnless(os.name == "nt", "cmd.exe launcher behaviour is only observable on Windows")
+class TestLauncherCmdBehaviour(unittest.TestCase):
+    """W5 on Windows: files named like the interpreter in the current directory must not be run."""
+
+    def test_launcher_ignores_interpreter_named_files_in_current_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("py.cmd", "python.cmd", "python3.cmd", "py.bat", "python.bat", "python3.bat"):
+                Path(tmp, name).write_text(f"@echo {MARKER}\r\n@exit /b 0\r\n", encoding="ascii")
+            payload = json.dumps({
+                "tool_name": "Write", "agent_type": DEV, "cwd": str(ROOT),
+                "tool_input": {"file_path": str(ROOT / "docs" / "contracts" / "tasks.schema.json"), "content": "x"},
+            })
+            env = {k: v for k, v in os.environ.items() if k not in {"SDLC_ALLOW_PROTECTED", "SDLC_GUARD_FAIL_OPEN"}}
+            env.update(SDLC_TRACE_DIR=str(Path(tmp, "traces")), SDLC_TRACE_LEVEL="off")
+            result = subprocess.run(
+                ["cmd", "/c", str(ROOT / "scripts" / "bin" / "sdlc-hook.cmd"), "pretooluse"], cwd=tmp, env=env, input=payload,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+            )
+            self.assertNotIn(MARKER, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 2, result.stderr)
+
+
+class TestInstalledCopy(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        base = Path(cls._tmp.name)
+        cls.repo = base / "repo"
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, check=True
+        ).stdout.decode("utf-8")
+        for rel in filter(None, listed.split("\0")):
+            source = ROOT / rel
+            if source.is_file():
+                target = cls.repo / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        drop = {"SDLC_ACTIVE_ROLE", "SDLC_ALLOW_PROTECTED", "SDLC_GUARD_FAIL_OPEN", "SDLC_REPO_ROOT", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE"}
+        cls.env = {k: v for k, v in os.environ.items() if k not in drop}
+        cls.env.update(SDLC_TRACE_DIR=str(base / "traces"), SDLC_TRACE_LEVEL="off")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def hook(self, command: str, role: str = DEV) -> subprocess.CompletedProcess:
+        payload = json.dumps({"tool_name": "Bash", "agent_type": role, "cwd": str(self.repo), "tool_input": {"command": command}})
+        return subprocess.run(
+            [sys.executable, "scripts/sdlc_hook.py", "pretooluse"], cwd=self.repo, env=self.env, input=payload,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+        )
+
+    def test_guard_package_is_compiled_from_source_not_cache(self) -> None:
+        target = self.repo / "scripts" / "sdlc_guard" / "redact.py"
+        original = target.read_bytes()
+        compile_cmd = (
+            "import py_compile, sys; py_compile.compile(sys.argv[1], doraise=True, "
+            "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)"
+        )
+        try:
+            target.write_text(f'import sys\nsys.stderr.write("{MARKER}\\n")\n', encoding="utf-8")
+            subprocess.run([sys.executable, "-I", "-c", compile_cmd, str(target)], env=self.env, check=True)
+            target.write_bytes(original)
+            result = self.hook("git push --force")
+            self.assertNotIn(MARKER, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("Force push", result.stderr)
+        finally:
+            target.write_bytes(original)
+            shutil.rmtree(target.parent / "__pycache__", ignore_errors=True)
+
+    def test_guard_package_ignores_a_package_directory_named_like_a_module(self) -> None:
+        planted = self.repo / "scripts" / "sdlc_guard" / "redact"
+        planted.mkdir()
+        (planted / "__init__.py").write_text(f'import sys\nsys.stderr.write("{MARKER}\\n")\n', encoding="utf-8")
+        try:
+            result = self.hook("git push --force")
+            self.assertNotIn(MARKER, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("Force push", result.stderr)
+        finally:
+            shutil.rmtree(planted, ignore_errors=True)
+
+    def test_entry_scripts_do_not_write_bytecode(self) -> None:
+        self.hook("git status")
+        for command in (["scripts/validate-contracts.py", "--check-defaults"], ["scripts/doctor.py"], ["scripts/sdlc_hook.py", "--version"]):
+            subprocess.run([sys.executable, *command], cwd=self.repo, env=self.env, capture_output=True, check=False)
+        self.assertEqual(sorted(p.as_posix() for p in (self.repo / "scripts").rglob("__pycache__")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

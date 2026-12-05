@@ -88,7 +88,7 @@ python3 scripts/sdlc_trace.py config set retention_days 7
 
 **ค่าที่ human ตั้งไว้ agent เปลี่ยนไม่ได้:** ถ้าไฟล์ config มีระดับที่ human ตั้ง (เช่น `off` หรือ `debug` ถาวร) คำสั่ง `config set level debug --for ...` ของ agent จะถูกปฏิเสธ จะ renew ได้เฉพาะค่าชั่วคราวที่ agent ตั้งเอง
 
-**"Human เท่านั้น" บังคับอย่างไร:** (1) CLI ปฏิเสธถ้า stdin ไม่ใช่ terminal จริง (agent รันผ่าน tool ไม่มี TTY — ตรวจแล้วว่าใน Bash tool ของ Claude Code `stdin.isatty()` เป็น `False`; **ของ Codex ยังไม่ได้ตรวจ** จึงอาศัย guard เป็นหลัก) และ (2) guard ของ agent block คำสั่งเหล่านี้ · ทุกการเปลี่ยนค่าถูกบันทึกเป็น event `TraceConfigChange` (ก่อนมีผล) **ข้อจำกัด:** นี่เป็นเครื่องมือ audit ไม่ใช่ระบบกันแก้ไข — agent หลักยังแก้ไฟล์ `.sdlc/trace.json` หรือลบ `.sdlc/` ตรง ๆ ได้ จึงควรดู trace ร่วมกับ git history และ CI
+**"Human เท่านั้น" บังคับอย่างไร:** (1) CLI ปฏิเสธถ้า stdin ไม่ใช่ terminal จริง (agent รันผ่าน tool ไม่มี TTY — ตรวจแล้วว่าใน Bash tool ของ Claude Code `stdin.isatty()` เป็น `False`; **ของ Codex ยังไม่ได้ตรวจ** จึงอาศัย guard เป็นหลัก) และ (2) guard ของ agent block คำสั่งเหล่านี้ · ทุกการเปลี่ยนค่าถูกบันทึกเป็น event `TraceConfigChange` (ก่อนมีผล) **ข้อจำกัด:** นี่เป็นเครื่องมือ audit ไม่ใช่ระบบกันแก้ไข — tool Edit/Write ของ agent หลักแก้ `.sdlc/trace.json` และ `.sdlc/traces/` ไม่ได้ (PLAN-013) แต่ guard อ่านคำสั่ง shell ได้ไม่ครบทุกรูปแบบ agent หลักจึงยังอาจแก้หรือลบ `.sdlc/` ด้วยคำสั่งที่ guard ไม่วิเคราะห์ จึงควรดู trace ร่วมกับ git history และ CI
 
 ## 6. ความเป็นส่วนตัว
 

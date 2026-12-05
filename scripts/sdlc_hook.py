@@ -22,19 +22,49 @@ import sys
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.realpath(p or os.curdir)) != os.path.normcase(_HERE)]
+sys.dont_write_bytecode = True
 
+import importlib.abc  # noqa: E402
 import importlib.util  # noqa: E402
 
 
+class _SourceOnlyFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Serve one package from its own directory, compiling plain .py files from source every time.
+
+    Bytecode caches, source-less files and extension modules in that directory are never loaded.
+    """
+
+    def __init__(self, name: str, directory: str) -> None:
+        self._name, self._dir = name, directory
+
+    def find_spec(self, fullname, path=None, target=None):  # noqa: ANN001
+        if fullname != self._name and not fullname.startswith(self._name + "."):
+            return None
+        base = os.path.join(self._dir, *fullname.split(".")[1:])
+        if fullname == self._name:
+            init = os.path.join(base, "__init__.py")
+            if os.path.isfile(init):
+                return importlib.util.spec_from_file_location(fullname, init, loader=self, submodule_search_locations=[base])
+            return None
+        # Submodules are plain <name>.py files only: no package directories, no source-less or extension files.
+        if fullname.count(".") == 1 and os.path.isfile(base + ".py"):
+            return importlib.util.spec_from_file_location(fullname, base + ".py", loader=self)
+        return None
+
+    def create_module(self, spec):  # noqa: ANN001
+        return None
+
+    def exec_module(self, module) -> None:  # noqa: ANN001
+        origin = module.__spec__.origin
+        with open(origin, "rb") as fh:
+            exec(compile(fh.read(), origin, "exec"), module.__dict__)
+
+
 def _load_package(name: str, directory: str) -> None:
-    """Import a sibling package by path without putting its parent directory on sys.path."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(
-            name, os.path.join(directory, "__init__.py"), submodule_search_locations=[directory]
-        )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
+    """Import a sibling package by path, from source only, without putting its parent on sys.path."""
+    if not any(isinstance(f, _SourceOnlyFinder) and f._name == name for f in sys.meta_path):
+        sys.meta_path.insert(0, _SourceOnlyFinder(name, directory))
+    importlib.import_module(name)
 
 
 import hashlib

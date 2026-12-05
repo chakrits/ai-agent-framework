@@ -55,6 +55,7 @@ class TestEntryScriptStructure(unittest.TestCase):
                 self.assertEqual(head[:2], ["import os", "import sys"])
                 self.assertTrue(head[2].startswith("_HERE = os.path.dirname(os.path.realpath(__file__))"), head[2])
                 self.assertTrue(head[3].startswith("sys.path[:] = [p for p in sys.path if os.path.normcase("), head[3])
+                self.assertEqual(ast.unparse(body[4]), "sys.dont_write_bytecode = True", "bytecode must not be written (PLAN-013 W3)")
                 for forbidden in ("from __future__", "sys.path.insert", "sys.path.append"):
                     self.assertNotIn(forbidden, source)
 

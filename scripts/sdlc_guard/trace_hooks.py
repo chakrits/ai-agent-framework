@@ -35,10 +35,21 @@ CODEX_TIER1_ASYNC = (
 CODEX_TIER1_SYNC = ("SessionEnd",)
 FORBIDDEN_TRACE_EVENTS = ("WorktreeCreate", "WorktreeRemove", "MessageDisplay", "Setup")
 
+_ALLOWED_SCRIPTS = (
+    "scripts/sdlc_trace.py", "scripts/sync-adapters.py", "scripts/validate_work_item.py", "scripts/validate-contracts.py",
+    "scripts/validate-context-budget.py", "scripts/doctor.py", "scripts/worktree.py", "evals/run_evals.py --mode contract",
+)
+# Named scripts only: a wildcard over scripts/ or evals/ would let an agent run any script it just created.
 CLAUDE_PERMISSIONS_ALLOW = (
-    "Bash(git status*)", "Bash(git diff*)", "Bash(python3 scripts/*)", "Bash(python scripts/*)", "Bash(py -3 scripts/*)",
+    "Bash(git status*)", "Bash(git diff*)",
+    *(
+        f"Bash({python} {script}{tail})"
+        for script in _ALLOWED_SCRIPTS
+        for python in ("python3", "python", "py -3")
+        for tail in ("", " *")  # exact command, or the command followed by arguments; never a longer file name
+    ),
     "Bash(python3 -m unittest*)", "Bash(python -m unittest*)", "Bash(py -3 -m unittest*)",
-    "Bash(python3 evals/*)", "Bash(python evals/*)", "Bash(sh scripts/bin/sdlc-hook *)",
+    "Bash(sh scripts/bin/sdlc-hook *)",
 )
 
 

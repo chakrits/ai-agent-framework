@@ -116,13 +116,26 @@ def decide(
     repo_root: str,
     windows_host: bool,
     is_tracked: Callable[[str], bool],
+    tracked_in_worktree: Callable[[str], Callable[[str], bool]] | None = None,
 ) -> Decision:
     role = resolve_role(event, env)
     roles: Mapping[str, Any] = policy.get("roles", {})
-    role_rules: Mapping[str, Any] = roles.get(role, {})
+    # A role the policy does not list (reviewers, explorers, plugin agents) gets the rules of the default role.
+    role_rules: Mapping[str, Any] = roles.get(role) or roles.get(policy.get("default_role", "main"), {})
     cwd = event.cwd or repo_root
     reasons: list[str] = []
     warnings: list[str] = []
+    worktree_checks: dict[str, Callable[[str], bool]] = {}
+
+    def tracked_for(abs_path: str) -> Callable[[str], bool]:
+        """Committed-test check against the index of the worktree the path is in (the root's index otherwise)."""
+        name = paths.worktree_name(abs_path, repo_root=repo_root, windows_host=windows_host)
+        if not name:
+            return is_tracked
+        if name not in worktree_checks:
+            factory = tracked_in_worktree or (lambda n: git_is_tracked(os.path.join(repo_root, ".worktrees", n)))
+            worktree_checks[name] = factory(name)
+        return worktree_checks[name]
     active_route = route_state.load(repo_root)
     plan_stage_blocked = bool(
         active_route and (active_route.get("stage") == "plan" or not active_route.get("approval_ref"))
@@ -176,6 +189,8 @@ def decide(
         if write and role_rules:
             override = role_rules.get("human_override_env") or "SDLC_ALLOW_PROTECTED_TOOLS"
             human_override = env.get(override) == "1"
+            # Only a role that names its own override variable (the main session) may write protected paths with it.
+            protected_override = bool(role_rules.get("human_override_env")) and human_override
             allow_globs = role_rules.get("write_allow_globs")
             if allow_globs is not None and not human_override:
                 if rel is None or not paths.matches(rel, allow_globs):
@@ -185,7 +200,7 @@ def decide(
                     role_rules.get("deny_protected_writes")
                     and paths.matches(rel, policy["protected_globs"])
                     and not paths.matches(rel, role_rules.get("protected_writes_except", []))
-                    and not human_override
+                    and not protected_override
                 ):
                     reasons.append(f"{role} cannot modify protected governance/contract path: {rel}")
                 if paths.matches(rel, role_rules.get("ci_gate_globs", [])):
@@ -194,7 +209,7 @@ def decide(
                     reasons.append(f"Test oracle integrity rule forbids {role} from altering QA test specs: {rel}")
                 mode = role_rules.get("test_code_mode", "off")
                 if paths.matches(rel, role_rules.get("test_code_globs", [])) and (
-                    mode == "all" or (mode == "tracked" and is_tracked(rel))
+                    mode == "all" or (mode == "tracked" and tracked_for(abs_path)(rel))
                 ):
                     reasons.append(
                         f"Test oracle integrity rule forbids {role} from editing committed tests: {rel} "
@@ -230,6 +245,12 @@ def decide(
         )
         for tok in sorted(facts.path_tokens):
             check_path(tok, write=tok in facts.write_targets)
+        if role_rules.get("fail_closed_unresolved_cd") and facts.unresolved_writes:
+            reasons.append(
+                f"{role} cannot write relative paths after a directory change the guard cannot resolve: "
+                + ", ".join(sorted(facts.unresolved_writes))
+                + " (run from the repository root, or write to a path that does not depend on a changed directory)"
+            )
 
     reasons = list(dict.fromkeys(reasons))
     warnings = list(dict.fromkeys(warnings))

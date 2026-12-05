@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.5.1](https://github.com/chakrits/ai-agent-framework/compare/v0.5.0...v0.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **guard:** harden the SDLC guard (PLAN-013) ([ecb660c](https://github.com/chakrits/ai-agent-framework/commit/ecb660ccc184d3d285816a2a36d212b667b33218))
+
 ## [0.5.0](https://github.com/chakrits/ai-agent-framework/compare/v0.4.0...v0.5.0) (2026-12-05)
 
 

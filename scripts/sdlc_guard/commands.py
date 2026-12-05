@@ -86,6 +86,9 @@ class CommandFacts:
     unresolved_writes: set[str] = field(default_factory=set)
     # Redirect operators without a target the guard can read (fail closed).
     unreadable_redirects: list[str] = field(default_factory=list)
+    # The command is longer than the guard analyses in time (fail closed).
+    oversize: bool = False
+    _segment_keys: set = field(default_factory=set, init=False, repr=False, compare=False)
 
 
 def _base(token: str) -> str:
@@ -173,6 +176,8 @@ def split_segments(command: str, family: str, *, redirect_aware: bool = True) ->
     return [s.strip() for s in segs if s.strip()]
 
 
+# A hook that takes too long may be cut off by the host, so a command longer than this is refused instead of analysed.
+MAX_ANALYZED_CHARS = 262_144
 _OP_MARK = "\x01"
 _OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>[|!]?|>[|!]?|<>|<)(.*)$")
 
@@ -233,9 +238,13 @@ def _mark_redirects(segment: str, family: str) -> str:
                     j += 1
             elif nxt == ">":
                 j += 1  # '<>' opens the file for reading and writing
-            written = "".join(out)
-            attached = bool(re.search(r"(?:^|\s)\d+$", written)) or written[-1:] in {"&", "*"}
-            if written and not attached and not written[-1].isspace():
+            tail = "".join(out[-24:])  # a descriptor number or '&' / '*' right before the operator is part of it
+            digits = re.search(r"\d+$", tail)
+            numbered = digits is not None and (
+                (digits.start() > 0 and tail[digits.start() - 1].isspace()) or (digits.start() == 0 and len(out) <= 24)
+            )
+            attached = numbered or tail[-1:] in {"&", "*"}
+            if out and not attached and not tail[-1:].isspace():
                 out.append(" ")
             out.append(_OP_MARK + segment[i:j])
             if j < n and segment[j] == "&":
@@ -474,15 +483,26 @@ def analyze(command: str, family: str) -> CommandFacts:
     the second reading can only add findings: whatever the legacy reading blocked stays blocked.
     """
     facts = CommandFacts(family=family, raw=command)
+    if len(command) > MAX_ANALYZED_CHARS:
+        facts.oversize = True
+        return facts
     if family == "posix":
         command = _strip_heredocs(command)
-    for marked in (False, True):
-        _analyze_pass(facts, _strip_comments(command) if marked and family == "posix" else command, family, marked=marked)
+    _analyze_pass(facts, command, family, marked=False)
+    # The comment-free text lets an apostrophe in a comment pass; the original text covers a '#' that the shell does
+    # not treat as a comment (inside ${...}, $((...)) or quotes). Each can only add findings.
+    texts = [command]
+    if family == "posix":
+        stripped = _strip_comments(command)
+        if stripped != command:
+            texts.insert(0, stripped)
+    for index, text in enumerate(texts):
+        _analyze_pass(facts, text, family, marked=True, report_unreadable=index == 0)
     facts.path_tokens |= facts.write_targets
     return facts
 
 
-def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: bool) -> None:
+def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: bool, report_unreadable: bool = True) -> None:
     # Directory the shell is in, relative to where the command started. Kept across segments, also out of a
     # subshell, which is the cautious reading. None means it can no longer be resolved.
     shell_dir: str | None = ""
@@ -561,7 +581,8 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
                 if dup or (consumed == 2 and not target):
                     continue  # an empty word names no file
                 if not target:
-                    facts.unreadable_redirects.append(tok.replace(_OP_MARK, ""))
+                    if report_unreadable:
+                        facts.unreadable_redirects.append(tok.replace(_OP_MARK, ""))
                 elif op == "<":
                     add(target, shell_dir, False)  # input redirection reads: a path, never a write target
                 elif target.casefold() not in {"/dev/null", "nul", "$null"}:
@@ -569,7 +590,8 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
                 continue
             if _OP_MARK in tok:
                 # A marker glued to another word (``docs/*>file``, an escaped space before ``>``): not readable.
-                facts.unreadable_redirects.append(tok[tok.index(_OP_MARK) :].replace(_OP_MARK, ""))
+                if report_unreadable:
+                    facts.unreadable_redirects.append(tok[tok.index(_OP_MARK) :].replace(_OP_MARK, ""))
                 tok = tok.replace(_OP_MARK, "")
             tokens.append(tok)
             i += 1
@@ -581,7 +603,9 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
         facts.assignments |= assigned
         if not tokens:
             continue
-        if tokens not in facts.segments:
+        key = tuple(tokens)
+        if key not in facts._segment_keys:
+            facts._segment_keys.add(key)
             facts.segments.append(tokens)  # both readings usually agree; keep one copy
         cmd = _base(tokens[0])
         seg_dir = _git_dir(tokens[1:], shell_dir) if cmd == "git" else shell_dir
@@ -742,6 +766,10 @@ def dangerous_command_reasons(
     for name in sorted(facts.assignments & set(HUMAN_ONLY_OVERRIDES)):
         reasons.append(f"Agents may not set human-only override {name} inline - a human must export it in their own shell.")
 
+    if facts.oversize:
+        reasons.append(
+            f"Command is longer than {MAX_ANALYZED_CHARS} characters and cannot be analysed in time; split it into smaller commands."
+        )
     for operator in facts.unreadable_redirects:
         reasons.append(f"Redirect '{operator}' has no target the guard can read; write it as '{operator} <file>'.")
 

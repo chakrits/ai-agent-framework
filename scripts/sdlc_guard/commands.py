@@ -15,7 +15,7 @@ from typing import Mapping
 from . import trace_config
 
 # Environment variables that only a human may set (overrides for gates / guard).
-HUMAN_ONLY_OVERRIDES = ("RELEASE_APPROVAL", "SDLC_ALLOW_PROTECTED", "SDLC_GUARD_FAIL_OPEN")
+HUMAN_ONLY_OVERRIDES = ("RELEASE_APPROVAL", "SDLC_ALLOW_PROTECTED", "SDLC_ALLOW_PROTECTED_TOOLS", "SDLC_GUARD_FAIL_OPEN")
 
 _PREFIX_COMMANDS = {"sudo", "env", "command", "nohup", "time", "exec", "builtin", "nice"}
 _POSIX_ALL_ARGS = {"rm", "rmdir", "unlink", "touch", "truncate", "tee", "shred", "mv", "chmod", "chown"}
@@ -427,6 +427,25 @@ def _trace_cli_reasons(tokens: list[str]) -> list[str]:
     return []
 
 
+_ROUTE_CLI_MSG = "Mutating active route via scripts/sdlc_route.py (init/approve/stage/clear) requires a human in an interactive terminal."
+
+
+def _route_cli_reasons(tokens: list[str]) -> list[str]:
+    """Block agents from mutating .sdlc/active-route.json via scripts/sdlc_route.py (only 'show' is allowed)."""
+    rest: list[str] | None = None
+    for i, tok in enumerate(tokens):
+        name = tok.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        if name.endswith("sdlc_route.py"):
+            rest = tokens[i + 1 :]
+            break
+    if rest is None:
+        return []
+    for tok in rest:
+        if tok in {"init", "approve", "stage", "clear"}:
+            return [_ROUTE_CLI_MSG]
+    return []
+
+
 def dangerous_command_reasons(
     facts: CommandFacts, env: Mapping[str, str], *, allow_force_with_lease: bool
 ) -> list[str]:
@@ -438,6 +457,7 @@ def dangerous_command_reasons(
         head = _base(tokens[0])
         joined = " ".join(tokens)
         reasons.extend(_trace_cli_reasons(tokens))
+        reasons.extend(_route_cli_reasons(tokens))
         if head == "git":
             sub = _git_subcommand(tokens[1:])
             if sub:

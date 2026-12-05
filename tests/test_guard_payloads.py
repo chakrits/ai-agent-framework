@@ -60,6 +60,29 @@ class TestFixtureDecisions(unittest.TestCase):
         d = guard.decide(event, guard.load_policy(), {}, "/r", False, lambda _: False)
         self.assertFalse(d.allowed)
 
+    def test_specialist_role_write_allow_globs(self) -> None:
+        policy = guard.load_policy()
+        cases = [
+            ("code-reviewer-agent", "work/INT-001/REVIEW.md", True),
+            ("code-reviewer-agent", "scripts/sdlc_hook.py", False),
+            ("code-reviewer-agent", "/tmp/outside.py", False),
+            ("security-audit-agent", ".sdlc/security/report.md", True),
+            ("security-audit-agent", "orchestrator/cli.py", False),
+            ("ops-maintain-agent", "docs/handoff/digest.md", True),
+            ("ops-maintain-agent", "orchestrator/cli.py", False),
+            ("qa-function-agent", "tests/test_new_feature.py", True),
+            ("qa-function-agent", "orchestrator/cli.py", False),
+            ("ba-po-agent", "work/INT-001/intent.md", True),
+            ("ba-po-agent", "work/INT-001/spec.md", False),
+            ("sa-architect-agent", "docs/plans/plan-015.md", True),
+            ("sa-architect-agent", "scripts/worktree.py", False),
+        ]
+        for role, path, expect_allowed in cases:
+            with self.subTest(role=role, path=path):
+                ev = guard.parse_event({"tool_name": "Write", "agent_type": role, "tool_input": {"file_path": path}, "cwd": "/r"})
+                d = guard.decide(ev, policy, {}, "/r", False, lambda _: False)
+                self.assertEqual(d.allowed, expect_allowed, d.reason)
+
 
 def run_entry(payload: object, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     data = payload if isinstance(payload, str) else json.dumps(payload)

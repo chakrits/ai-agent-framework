@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-sdlc-framework.local/contracts/active-route.schema.json",
+  "title": "Active SDLC Route State",
+  "description": "Per-checkout state capsule for work classification, approval gate status, and continuity across compaction or model switches.",
+  "type": "object",
+  "required": [
+    "version",
+    "work_id",
+    "work_type",
+    "tier",
+    "stage",
+    "active_role",
+    "checkout_root",
+    "branch",
+    "base_sha",
+    "next_stop",
+    "updated_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "work_id": {
+      "type": "string",
+      "pattern": "^(?:INT|PLAN)-[0-9]{3,}$"
+    },
+    "work_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tier": {
+      "type": "string",
+      "enum": ["standard", "high_risk", "framework"]
+    },
+    "stage": {
+      "type": "string",
+      "enum": ["plan", "design", "qa_tdd", "build", "review", "closeout"]
+    },
+    "active_role": {
+      "type": "string",
+      "minLength": 1
+    },
+    "checkout_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "base_sha": {
+      "type": "string",
+      "minLength": 7
+    },
+    "approval_ref": {
+      "type": ["string", "null"]
+    },
+    "allowed_write_globs": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "target_checkout": {
+      "type": ["string", "null"]
+    },
+    "project_pack": {
+      "type": ["string", "null"]
+    },
+    "next_stop": {
+      "type": "string",
+      "minLength": 1
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 10
+    }
+  }
+}

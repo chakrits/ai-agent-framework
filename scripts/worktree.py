@@ -14,7 +14,8 @@ import re
 import subprocess
 from pathlib import Path
 
-WORK_ITEM_RE = re.compile(r"^INT-[0-9]{3,}$")
+WORK_ITEM_RE = re.compile(r"^(?:INT|PLAN)-[0-9]{3,}$")
+DEFAULT_PREFIX_BY_KIND = {"INT": "feat", "PLAN": "docs"}
 SLUG_RE = re.compile(r"[^a-z0-9-]+")
 
 
@@ -28,8 +29,13 @@ def sanitize_slug(raw: str) -> str:
 def validate_work_item(work_item: str) -> str:
     item = work_item.strip().upper()
     if not WORK_ITEM_RE.match(item):
-        raise ValueError(f"Work item must match INT-xxx (e.g. INT-001), got: {work_item!r}")
+        raise ValueError(f"Work item must match INT-xxx or PLAN-xxx (e.g. INT-001, PLAN-015), got: {work_item!r}")
     return item
+
+
+def default_branch_prefix(work_item: str) -> str:
+    kind = work_item.split("-", 1)[0]
+    return DEFAULT_PREFIX_BY_KIND.get(kind, "feat")
 
 
 def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -78,11 +84,14 @@ def check_hook_readiness(repo_root: Path) -> bool:
     return res.returncode == 0 and res.stdout.strip() == ".githooks"
 
 
-def create_worktree(repo_root: Path, work_item: str, slug: str, base: str = "HEAD") -> tuple[Path, str]:
-    """Create an isolated git worktree under .worktrees/<INT-xxx> on feat/<INT-xxx>-<slug>."""
+def create_worktree(
+    repo_root: Path, work_item: str, slug: str, base: str = "HEAD", prefix: str | None = None
+) -> tuple[Path, str]:
+    """Create an isolated git worktree under .worktrees/<ID> on <prefix>/<ID>-<slug>."""
     item = validate_work_item(work_item)
     clean_slug = sanitize_slug(slug)
-    branch = f"feat/{item}-{clean_slug}"
+    branch_prefix = sanitize_slug(prefix) if prefix else default_branch_prefix(item)
+    branch = f"{branch_prefix}/{item}-{clean_slug}"
     wt_dir = resolve_worktree_path(repo_root, item)
     if wt_dir.exists():
         raise FileExistsError(f"Worktree already exists: {wt_dir}")
@@ -138,7 +147,7 @@ def cleanup_worktree(repo_root: Path, work_item: str, force: bool = False, delet
     if res.returncode != 0:
         raise RuntimeError(f"git worktree remove failed: {res.stderr.strip() or res.stdout.strip()}")
 
-    if delete_branch and branch_name and branch_name.startswith(f"feat/{item}-"):
+    if delete_branch and branch_name and re.match(rf"^(?:feat|fix|docs|chore)/{re.escape(item)}-", branch_name):
         _git(repo_root, "branch", "-D" if force else "-d", branch_name)
 
     return wt_dir
@@ -149,10 +158,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_create = sub.add_parser("create", help="Create .worktrees/<INT-xxx> on feat/<INT-xxx>-<slug>")
+    p_create = sub.add_parser("create", help="Create .worktrees/<ID> on <prefix>/<ID>-<slug>")
     p_create.add_argument("work_item")
     p_create.add_argument("slug")
     p_create.add_argument("--base", default="HEAD")
+    p_create.add_argument("--prefix", choices=("feat", "fix", "docs", "chore"), default=None)
 
     sub.add_parser("list", help="List active worktrees")
 
@@ -164,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.cmd == "create":
-            wt_dir, branch = create_worktree(args.repo_root, args.work_item, args.slug, base=args.base)
+            wt_dir, branch = create_worktree(args.repo_root, args.work_item, args.slug, base=args.base, prefix=args.prefix)
             hooks_ok = check_hook_readiness(args.repo_root)
             print(f"Created worktree: {wt_dir} (branch: {branch}, hooks_ready={hooks_ok})")
         elif args.cmd == "list":

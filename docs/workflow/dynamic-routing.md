@@ -1,6 +1,6 @@
 # Dynamic Work Routing
 
-> Select the smallest safe workflow that satisfies quality and governance requirements for the classified task.
+> **Lookup Role:** Normative routing matrix (1-Hop summary lives in [AGENTS.md](../../AGENTS.md#2-1-hop-routing-gates--state-continuity)). Select the smallest safe workflow that satisfies quality and governance requirements for the classified task.
 
 ## Routing Matrix
 

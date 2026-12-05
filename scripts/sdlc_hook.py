@@ -4,6 +4,7 @@
 Usage:
   sdlc_hook.py pretooluse   [--platform claude|codex]   # reads hook JSON on stdin; exit 2 = block
   sdlc_hook.py session-start [--platform claude|codex]  # SessionStart doctor + trace (never blocks)
+  sdlc_hook.py context-sync [--platform claude|codex|antigravity]  # state capsule on change (never blocks)
   sdlc_hook.py trace        [--platform claude|codex]   # record any hook event as an agent trace (never blocks)
   sdlc_hook.py traces list|show|summary|export ...      # inspect local traces (scripts/sdlc_trace.py)
   sdlc_hook.py commit-msg FILE                          # Conventional Commits check (git commit-msg hook)
@@ -36,10 +37,12 @@ def _load_package(name: str, directory: str) -> None:
         spec.loader.exec_module(module)
 
 
+import hashlib
 import json
+from pathlib import Path
 
 TOOL_HOOK_COMMANDS = {"pretooluse", "hook", "--check-path", "--check-cmd"}
-ADVISORY_COMMANDS = {"trace", "session-start"}  # these never block, even when healthy
+ADVISORY_COMMANDS = {"trace", "session-start", "context-sync"}  # these never block, even when healthy
 
 
 def _guard_unloadable(argv: list[str], exc: BaseException) -> int:
@@ -67,7 +70,7 @@ def _guard_unloadable(argv: list[str], exc: BaseException) -> int:
 
 try:
     _load_package("sdlc_guard", os.path.join(_HERE, "sdlc_guard"))
-    from sdlc_guard import agy_adapter, guard, platform_env, trace, version  # noqa: E402
+    from sdlc_guard import agy_adapter, guard, platform_env, route_state, trace, trace_state, version  # noqa: E402
 except BaseException as exc:  # noqa: BLE001 - includes SyntaxError and SystemExit raised during import
     if __name__ != "__main__":
         raise
@@ -113,15 +116,51 @@ def _trace(payload: dict, platform: str, decision: guard.Decision | None = None)
     )
 
 
-def _normalize_for_platform(payload: dict, platform: str, default_event: str | None = None) -> dict:
+def _read_head_short(repo_root: str | Path) -> str | None:
+    """Read short 8-char HEAD commit SHA directly from .git without spawning git."""
+    git = Path(repo_root) / ".git"
+    try:
+        if git.is_file():
+            text = git.read_text(encoding="utf-8").strip()
+            if text.startswith("gitdir:"):
+                target = Path(text[len("gitdir:") :].strip())
+                git = target if target.is_absolute() else Path(repo_root) / target
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref: "):
+            return head[:8] or None
+        ref = head[len("ref: ") :].strip()
+        common = git
+        commondir_file = git / "commondir"
+        if commondir_file.is_file():
+            rel_common = Path(commondir_file.read_text(encoding="utf-8").strip())
+            common = rel_common if rel_common.is_absolute() else (git / rel_common).resolve()
+        loose = common / ref
+        if loose.is_file():
+            return loose.read_text(encoding="utf-8").strip()[:8] or None
+        packed = common / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                if not line or line.startswith(("#", "^")):
+                    continue
+                sha, _, ref_name = line.partition(" ")
+                if ref_name.strip() == ref:
+                    return sha[:8] or None
+    except OSError:
+        return None
+    return None
+
+
+def _normalize_for_platform(
+    payload: dict, platform: str, default_event: str | None = None, *, strict_pretooluse: bool = False
+) -> dict:
     if platform == "antigravity":
-        return agy_adapter.normalize_payload(payload, default_event=default_event)
+        return agy_adapter.normalize_payload(payload, default_event=default_event, strict_pretooluse=strict_pretooluse)
     return payload
 
 
 def _evaluate(payload: dict, platform: str = "claude", record: bool = False) -> int:
     root = _repo_root()
-    normalized = _normalize_for_platform(payload, platform, default_event="PreToolUse")
+    normalized = _normalize_for_platform(payload, platform, default_event="PreToolUse", strict_pretooluse=True)
     decision = guard.decide(
         guard.parse_event(normalized),
         policy=guard.load_policy(),
@@ -159,9 +198,7 @@ def _fail_closed(exc: BaseException, platform: str = "claude") -> int:
 def cmd_pretooluse(platform: str = "claude") -> int:
     raw = _read_stdin()
     if not raw.strip():
-        if platform == "antigravity":
-            print(agy_adapter.format_pretooluse_decision(True))
-        return 0
+        return _fail_closed(ValueError("empty PreToolUse payload"), platform)
     try:
         payload = json.loads(raw)
         if not isinstance(payload, dict):
@@ -185,6 +222,86 @@ def cmd_trace(platform: str) -> int:
     return 0
 
 
+def cmd_context_sync(platform: str) -> int:
+    """Inject compact [sdlc-state] capsule only when route, model, or compaction state changes."""
+    try:
+        raw = _read_stdin_timeout(1.5)
+        payload = json.loads(raw) if raw.strip() else {}
+        if not isinstance(payload, dict):
+            payload = {}
+        default_evt = "PreInvocation" if platform == "antigravity" else "UserPromptSubmit"
+        norm = _normalize_for_platform(payload, platform, default_event=default_evt)
+        root = _repo_root()
+        sid = trace.sanitize_session_id(norm.get("session_id"))
+        state_dir = trace.state_dir_for(root, os.environ)
+        state = trace_state.load(state_dir, sid)
+        active = route_state.load(root)
+        model = str(norm.get("model") or state.get("model") or state.get("last_model") or "unknown")
+        compaction_seq = int(state.get("compaction_seq") or 0)
+        r_digest = route_state.digest(active)
+        resolved_root = str(Path(root).resolve())
+        fp_src = json.dumps([platform, model, compaction_seq, resolved_root, r_digest], ensure_ascii=False)
+        fingerprint = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:16]
+
+        prev_fp = state.get("last_injected_fingerprint")
+        if prev_fp == fingerprint:
+            if platform == "antigravity":
+                print(agy_adapter.format_empty_response())
+            return 0
+
+        prev_model = state.get("last_model") or state.get("model")
+        prev_comp = int(state.get("last_compaction_seq") or 0)
+        new_state = {
+            **state,
+            "last_injected_fingerprint": fingerprint,
+            "last_model": model,
+            "last_compaction_seq": compaction_seq,
+        }
+        if model != "unknown":
+            new_state["model"] = model
+
+        if not active and prev_fp is None and compaction_seq == 0 and (not prev_model or prev_model == model):
+            try:
+                trace_state.save(state_dir, sid, new_state)
+            except OSError:
+                pass
+            if platform == "antigravity":
+                print(agy_adapter.format_empty_response())
+            return 0
+
+        if compaction_seq > prev_comp:
+            reason = "compact"
+        elif prev_model and prev_model != model:
+            reason = "model_switch"
+        else:
+            reason = "route_change"
+
+        new_state["last_injected_at"] = trace.stamp("local")
+        try:
+            trace_state.save(state_dir, sid, new_state)
+        except OSError:
+            pass
+
+        capsule = route_state.render_capsule(
+            active,
+            reason=reason,
+            model=model,
+            branch=trace.read_git_branch(root),
+            head8=_read_head_short(root),
+        )
+        if platform == "antigravity":
+            print(agy_adapter.format_inject_system_message(capsule))
+        elif platform == "claude":
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": capsule}}, ensure_ascii=False))
+        else:
+            print(capsule)
+        return 0
+    except Exception:  # noqa: BLE001
+        if platform == "antigravity":
+            print(agy_adapter.format_empty_response())
+        return 0
+
+
 def main(argv: list[str]) -> int:
     _configure_stdio()
     if not argv:
@@ -195,12 +312,19 @@ def main(argv: list[str]) -> int:
     if "--platform" in rest:
         idx = rest.index("--platform")
         platform = rest[idx + 1] if idx + 1 < len(rest) else platform
+    else:
+        for arg in rest:
+            if arg.startswith("--platform=") and len(arg) > len("--platform="):
+                platform = arg.split("=", 1)[1]
+                break
 
     if head in {"--version", "version"}:
         print(version.framework_version())
         return 0
     if head == "trace":
         return cmd_trace(platform)
+    if head == "context-sync":
+        return cmd_context_sync(platform)
     if head == "traces":
         from sdlc_guard import trace_cli
 
@@ -234,7 +358,7 @@ def main(argv: list[str]) -> int:
             trace.maintenance(_repo_root(), os.environ)  # retention for traces and per-session state
         except Exception:  # noqa: BLE001
             pass
-        return doctor.session_start(platform=platform)
+        return doctor.session_start(platform=platform, repo_root=Path(_repo_root()))
     if head == "doctor":
         from sdlc_guard import doctor
 

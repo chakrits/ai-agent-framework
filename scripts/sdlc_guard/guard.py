@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import commands, paths
+from . import commands, paths, route_state
 
 POLICY_PATH = Path(__file__).with_name("policy.json")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +32,7 @@ class Decision:
     allowed: bool
     reason: str = ""
     reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def load_policy(path: Path = POLICY_PATH) -> dict[str, Any]:
@@ -117,9 +118,18 @@ def decide(
     is_tracked: Callable[[str], bool],
 ) -> Decision:
     role = resolve_role(event, env)
-    role_rules: Mapping[str, Any] = policy.get("roles", {}).get(role, {})
+    roles: Mapping[str, Any] = policy.get("roles", {})
+    role_rules: Mapping[str, Any] = roles.get(role, {})
     cwd = event.cwd or repo_root
     reasons: list[str] = []
+    warnings: list[str] = []
+    active_route = route_state.load(repo_root)
+    plan_stage_blocked = bool(
+        active_route and (active_route.get("stage") == "plan" or not active_route.get("approval_ref"))
+    )
+    unrouted_mode = str(policy.get("unrouted_write_mode") or "off").strip().lower()
+    override_env = role_rules.get("human_override_env") or "SDLC_ALLOW_PROTECTED_TOOLS"
+    route_human_override = env.get(override_env) == "1"
 
     def check_path(raw_path: str, write: bool, _depth: int = 0) -> None:
         rel, abs_path = paths.to_repo_relative(raw_path, repo_root=repo_root, cwd=cwd, windows_host=windows_host)
@@ -129,32 +139,87 @@ def decide(
             shown, policy.get("secret_allow_globs", [])
         ):
             reasons.append(f"Access to sensitive secret path is denied: {shown}")
-        if write and role_rules and rel is not None:
-            if role_rules.get("deny_protected_writes") and paths.matches(rel, policy["protected_globs"]):
-                reasons.append(f"{role} cannot modify protected governance/contract path: {rel}")
-            if paths.matches(rel, role_rules.get("ci_gate_globs", [])):
-                reasons.append(f"{role} cannot modify CI gate / validator scripts: {rel} (Framework Change route)")
-            if paths.matches(rel, role_rules.get("qa_artifact_globs", [])):
-                reasons.append(f"Test oracle integrity rule forbids {role} from altering QA test specs: {rel}")
-            mode = role_rules.get("test_code_mode", "off")
-            if paths.matches(rel, role_rules.get("test_code_globs", [])) and (
-                mode == "all" or (mode == "tracked" and is_tracked(rel))
-            ):
+        if write and rel is not None and paths.matches(rel, [".sdlc/active-route.json"]) and not route_human_override:
+            reasons.append(f"Active route file .sdlc/active-route.json cannot be edited via agent tools: {shown}")
+        if write and plan_stage_blocked and not route_human_override:
+            plan_allow = policy.get("plan_stage_allow_globs", [])
+            if rel is None or not paths.matches(rel, plan_allow):
+                if active_route.get("stage") == "plan" and not active_route.get("approval_ref"):
+                    msg = (
+                        f"Active route {active_route.get('work_id')} is in stage=plan without approval_ref; "
+                        f"code writes are blocked until approved: {shown}"
+                    )
+                elif active_route.get("stage") == "plan":
+                    msg = f"Active route {active_route.get('work_id')} is in stage=plan; code writes are blocked: {shown}"
+                else:
+                    msg = (
+                        f"Active route {active_route.get('work_id')} (stage={active_route.get('stage')}) "
+                        f"has no approval_ref; code writes are blocked until approved: {shown}"
+                    )
+                reasons.append(msg)
+        elif write and active_route is None:
+            plan_allow = policy.get("plan_stage_allow_globs", [])
+            unapproved_target = rel is None or not paths.matches(rel, plan_allow)
+            if unapproved_target and not route_human_override:
+                if unrouted_mode == "enforce":
+                    reasons.append(
+                        f"unrouted_write_mode=enforce requires an approved .sdlc/active-route.json before editing: {shown}"
+                    )
+                elif unrouted_mode == "warn":
+                    warnings.append(f"Writing outside planning paths without .sdlc/active-route.json: {shown}")
+        if write and active_route and not route_human_override:
+            route_allow = active_route.get("allowed_write_globs") or []
+            if route_allow and (rel is None or not paths.matches(rel, route_allow)):
                 reasons.append(
-                    f"Test oracle integrity rule forbids {role} from editing committed tests: {rel} "
-                    "(add new test files instead, or route the change to qa-function-agent)"
+                    f"Active route {active_route.get('work_id')} restricts writes to allowed_write_globs; denied: {shown}"
                 )
-        # Re-check the real target of symlinks that exist on this host.
-        if _depth == 0 and os.path.lexists(abs_path):
-            real = os.path.realpath(abs_path)
-            if paths.canonical(real, windows_host=windows_host).casefold() != abs_path.casefold():
+        if write and role_rules:
+            override = role_rules.get("human_override_env") or "SDLC_ALLOW_PROTECTED_TOOLS"
+            human_override = env.get(override) == "1"
+            allow_globs = role_rules.get("write_allow_globs")
+            if allow_globs is not None and not human_override:
+                if rel is None or not paths.matches(rel, allow_globs):
+                    reasons.append(f"{role} can only write to its role-scoped paths; denied write to: {shown}")
+            if rel is not None:
+                if (
+                    role_rules.get("deny_protected_writes")
+                    and paths.matches(rel, policy["protected_globs"])
+                    and not paths.matches(rel, role_rules.get("protected_writes_except", []))
+                    and not human_override
+                ):
+                    reasons.append(f"{role} cannot modify protected governance/contract path: {rel}")
+                if paths.matches(rel, role_rules.get("ci_gate_globs", [])):
+                    reasons.append(f"{role} cannot modify CI gate / validator scripts: {rel} (Framework Change route)")
+                if paths.matches(rel, role_rules.get("qa_artifact_globs", [])):
+                    reasons.append(f"Test oracle integrity rule forbids {role} from altering QA test specs: {rel}")
+                mode = role_rules.get("test_code_mode", "off")
+                if paths.matches(rel, role_rules.get("test_code_globs", [])) and (
+                    mode == "all" or (mode == "tracked" and is_tracked(rel))
+                ):
+                    reasons.append(
+                        f"Test oracle integrity rule forbids {role} from editing committed tests: {rel} "
+                        "(add new test files instead, or route the change to qa-function-agent)"
+                    )
+        # Always inspect the realpath on _depth == 0 (catches symlinked parent dirs even for non-existent new files).
+        if _depth == 0:
+            real = paths.canonical(os.path.realpath(abs_path), windows_host=windows_host)
+            real_root = paths.canonical(os.path.realpath(repo_root), windows_host=windows_host).rstrip("/")
+            root = paths.canonical(repo_root, windows_host=windows_host).rstrip("/")
+            if real_root and (real.casefold() == real_root.casefold() or real.casefold().startswith(real_root.casefold() + "/")):
+                real = root + real[len(real_root) :]
+            if real.casefold() != abs_path.casefold():
                 check_path(real, write, _depth=1)
 
     is_write_tool = event.tool_name in policy.get("write_tools", [])
-    for p in event_paths(event):
+    extracted_paths = event_paths(event)
+    if (is_write_tool or event.tool_name in {"Read", "view_file"}) and not extracted_paths:
+        reasons.append(f"Tool {event.tool_name} requires a target file_path (fail-closed).")
+    for p in extracted_paths:
         check_path(p, write=is_write_tool)
 
     command = _command_text(event.tool_input.get("command"))
+    if event.tool_name in policy.get("shell_tools", []) and command is None:
+        reasons.append(f"Shell tool {event.tool_name} requires a command string (fail-closed).")
     if command and event.tool_name != "apply_patch":
         family, inner = commands.detect_family(event.tool_name, command, windows_host=windows_host)
         facts = commands.analyze(inner, family)
@@ -167,4 +232,5 @@ def decide(
             check_path(tok, write=tok in facts.write_targets)
 
     reasons = list(dict.fromkeys(reasons))
-    return Decision(allowed=not reasons, reason="; ".join(reasons), reasons=reasons)
+    warnings = list(dict.fromkeys(warnings))
+    return Decision(allowed=not reasons, reason="; ".join(reasons), reasons=reasons, warnings=warnings)

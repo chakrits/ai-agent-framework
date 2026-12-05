@@ -35,7 +35,7 @@ _PRE_CUT_SLACK = 4096  # redact a bit more than we keep so a secret straddling t
 
 _OPERATION_BY_EVENT = {
     "SessionStart": "session", "SessionEnd": "session",
-    "UserPromptSubmit": "user_prompt", "UserPromptExpansion": "user_prompt",
+    "UserPromptSubmit": "user_prompt", "UserPromptExpansion": "user_prompt", "PreInvocation": "user_prompt",
     "PreToolUse": "execute_tool", "PostToolUse": "execute_tool", "PostToolUseFailure": "execute_tool", "PostToolBatch": "execute_tool",
     "SubagentStart": "invoke_agent", "SubagentStop": "invoke_agent",
     "Stop": "turn_end", "StopFailure": "turn_end", "Interrupt": "turn_end",
@@ -54,7 +54,7 @@ _SHORT_FIELDS = {
     "old_cwd": "old_cwd", "new_cwd": "new_cwd", "from_model": "from_model", "to_model": "to_model",
 }
 _EXIT_CODE_RE = re.compile(r"^Exit code (-?\d+)", re.MULTILINE)
-_WORK_ITEM_RE = re.compile(r"\bINT-\d{3,}\b")
+_WORK_ITEM_RE = re.compile(r"\b(?:INT|PLAN)-\d{3,}\b")
 
 
 def trace_level(env: Mapping[str, str]) -> str:
@@ -212,12 +212,13 @@ def build_event(
             event[dst] = _prep(str(payload[src]), 512, env)[0]
     source = payload.get("source")
     if source:
+        clean_src = _prep(str(source), 200, env)[0][:200]
         if hook == "ConfigChange":
-            event["config_source"] = str(source)[:200]
+            event["config_source"] = clean_src
         elif hook in ("PreModelSwitch", "PostModelSwitch"):
-            event["switch_source"] = str(source)[:200]
+            event["switch_source"] = clean_src
         else:
-            event["source"] = str(source)[:200]
+            event["source"] = clean_src
     for src in ("file_path", "directory"):
         if isinstance(payload.get(src), str) and payload[src]:
             event["file_path"] = _prep(payload[src], 1024, env)[0]
@@ -260,7 +261,7 @@ def build_event(
 
     if hook == "StopFailure":
         if payload.get("error"):
-            event["error_type"] = str(payload["error"])[:100]
+            event["error_type"] = _prep(str(payload["error"]), 100, env)[0][:100]
         if payload.get("error_details"):
             event["error"] = _prep(payload["error_details"], limit, env)[0]
     elif payload.get("error"):
@@ -293,7 +294,7 @@ def validate_event(event: Mapping[str, Any]) -> list[str]:
         errors.append(f"invalid platform: {event.get('platform')!r}")
     if event.get("operation") not in OPERATIONS:
         errors.append(f"invalid operation: {event.get('operation')!r}")
-    if event.get("v") != SCHEMA_VERSION:
+    if type(event.get("v")) is not int or event.get("v") != SCHEMA_VERSION:
         errors.append(f"unsupported schema version: {event.get('v')!r}")
     return errors
 
@@ -367,6 +368,8 @@ def record(
         for key in ("model", "effort")
         if event.get(key) and event.get(f"{key}_source") == "payload" and state.get(key) != event[key]
     }
+    if event.get("event") in {"PreCompact", "PostCompact"}:
+        updates["compaction_seq"] = int(state.get("compaction_seq") or 0) + 1
     if updates:
         try:
             trace_state.save(state_dir, sid, {**state, **updates})

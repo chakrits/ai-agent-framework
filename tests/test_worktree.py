@@ -30,6 +30,7 @@ class TestWorktreeHelper(unittest.TestCase):
         with self.assertRaises(ValueError):
             worktree.resolve_worktree_path(ROOT, "../INT-001")
         self.assertEqual(worktree.validate_work_item("int-001"), "INT-001")
+        self.assertEqual(worktree.validate_work_item("plan-015"), "PLAN-015")
 
     def test_rejects_symlinked_worktrees_parent_escaping_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -78,6 +79,17 @@ class TestWorktreeHelper(unittest.TestCase):
             worktree.cleanup_worktree(repo, "INT-001", delete_branch=True)
             self.assertFalse(wt_dir.exists())
             self.assertEqual(len(worktree.list_worktrees(repo)), 1)
+
+    def test_plan_worktree_uses_docs_prefix_and_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            _init_temp_repo(repo)
+            wt_dir, branch = worktree.create_worktree(repo, "PLAN-015", "ADLC Kernel")
+            self.assertEqual(branch, "docs/PLAN-015-adlc-kernel")
+            self.assertTrue(wt_dir.is_dir())
+            worktree.cleanup_worktree(repo, "PLAN-015", delete_branch=True)
+            self.assertFalse(wt_dir.exists())
 
 
 if __name__ == "__main__":

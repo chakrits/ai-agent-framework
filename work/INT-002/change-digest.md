@@ -1,6 +1,6 @@
 # INT-002 · Runtime Verifier and Webapp Pilot
 
-- **Status** In progress · independent app smoke check and live Runtime Verifier passed. Framework security review and Gate 3 evidence assembly are pending.
+- **Status** Completed · [Human Gate 3 approved](REVIEW.md#gate-3-human-sign-off) on 2026-12-05 (Asia/Bangkok) for PR #33 and app SHA `7b7bbfd`.
 - **Plan** [PLAN-012](../../docs/plans/plan-012-runtime-pilot-and-project-pack-binding.md)
 - **Framework base** `9ed1709cd0ce669c892339d83dfc9ca3a3f56b19`
 

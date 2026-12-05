@@ -13,8 +13,8 @@
         "TC-HC-001",
         "TC-NEG-001"
       ],
-      "status": "in_progress",
-      "passes": false,
+      "status": "completed",
+      "passes": true,
       "verification_cmd": "python3 scripts/verify_landing.py",
       "evidence": "Pinned oracle ec4a0581e9199fc755313de685907eee046fdf22 returned Red before HTML. The independent reviewer reran the clean 7b7bbfd882adada948cde78529e5c899c471f889 checkout: exit 0, 1 test, 0 failures/errors/skips. See evidence/independent-pilot-review.md."
     },
@@ -28,10 +28,10 @@
         "TC-HC-002",
         "TC-NEG-002"
       ],
-      "status": "in_progress",
-      "passes": false,
+      "status": "completed",
+      "passes": true,
       "verification_cmd": "python3 -m unittest discover -s tests -p test_runtime_evidence.py -v",
-      "evidence": "Thirteen targeted tests passed. The live CLI verified both checkout and evidence for 7b7bbfd882adada948cde78529e5c899c471f889; see evidence/runtime-evidence.json. Protected contract review and framework Gate 3 evidence remain pending."
+      "evidence": "Verifier tests passed 15/15 on macOS. PR #33 head 71bde74b563b1f51576f084b69b1922560231661 passed all six CI jobs (run 47540649209), including the Windows file-URI test on Python 3.10 and 3.12. The live CLI verified checkout and evidence integrity for 7b7bbfd882adada948cde78529e5c899c471f889; see evidence/runtime-evidence.json."
     }
   ]
 }

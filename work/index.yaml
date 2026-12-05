@@ -20,7 +20,7 @@ work_items:
     path: "work/INT-002"
     work_type: "framework_change"
     risk_tier: "high"
-    status: "pending_gate_3"
+    status: "completed"
     artifacts:
       intent: "work/INT-002/intent.md"
       spec: "work/INT-002/spec.md"

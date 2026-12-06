@@ -285,6 +285,8 @@ def build_event(
             "allowed": bool(decision.get("allowed")),
             "reasons": [_prep(r, 500, env)[0] for r in decision.get("reasons", [])],
         }
+        if "warnings" in decision:  # PLAN-018 I1: [] means "checked, none"; events from before I1 lack the key
+            event["decision"]["warnings"] = [_prep(w, 500, env)[0] for w in decision.get("warnings") or []]
     return event
 
 

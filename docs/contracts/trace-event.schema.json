@@ -85,7 +85,8 @@
       "required": ["allowed", "reasons"],
       "properties": {
         "allowed": { "type": "boolean" },
-        "reasons": { "type": "array", "items": { "type": "string" } }
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } }
       }
     }
   }

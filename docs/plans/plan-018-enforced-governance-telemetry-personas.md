@@ -2,7 +2,7 @@
 plan_id: PLAN-018
 work_type: framework_change
 risk_tier: high
-status: i1_approved_for_build
+status: i1_merged
 revision: 3
 gate2_i1: "approved 2026-12-06 12:06:24 +07 by the Human maintainer in chat; reviewed blob d112f4aa520ca29bcab86a65178a12e9ab5caf42; conditions G2-1..G2-3 in plan-018-review-response.md section 7"
 baseline: 0861d9ef8ddddff83ee672e93a8fa1dfc56bdf33
@@ -57,7 +57,7 @@ From the [response](plan-018-review-response.md) §4 and §6. A packet that lack
 
 | Packet | Subject | Status | Prerequisite |
 | :--- | :--- | :--- | :--- |
-| **I1** | Record unrouted-write warnings in the trace and count them in the trace summary; no adapter output changes | **Proposed (this revision)** | none |
+| **I1** | Record unrouted-write warnings in the trace and count them in the trace summary; no adapter output changes | **Merged** (PR #38, `3efb9a0`, 2026-12-13); see Closeout | none |
 | I1b | Deliver a fixed warning text (no paths, no file names) to the model on hosts proven by a planted-marker probe; record-only for unknown hosts and versions; permission flow checked before and after | Not proposed | I1 data; host probe; recipient payload table |
 | I0 | Plan template sections for W1–W4 (including both matrices) and a validator check for framework plans (closes PLAN-013 CA-1) | Next | I1 reviewed |
 | I2a | Stable `rule_id` for every deny reason | Not proposed | Rebase on PLAN-016's first merged guard increment |
@@ -183,3 +183,30 @@ The next review is the second review of I1 and the last within budget. If it fin
 1. Approve packet I1 (record-only scope, matrices, criteria C1–C4, files above).
 2. Agree that W1–W7, as extended in revision 3, govern all later PLAN-018 packets.
 3. Name an independent reviewer for I1 and confirm the maintainer commits the protected changes.
+
+## Closeout · packet I1
+
+| Item | Evidence |
+| :--- | :--- |
+| Merge | [PR #38](https://github.com/chakrits/ai-agent-framework/pull/38), merge commit `3efb9a09d69fe96b2decbb7c2c377a4e7c24e0dd`, 2026-12-13 22:11:14 +07 |
+| Code equals the reviewed revision | `git diff db8beed 3efb9a0 -- scripts docs/contracts tests` is empty |
+| CI at the PR head `3234266` | SDLC Framework Validation run completed with success |
+| Reviews | [implementation review](plan-018-i1-implementation-review.md): `approved_for_human_gate` at `db8beed` |
+| Gate 3 | `Approved` for I1 only, 2026-12-13 22:07:13 +07, recorded in the review |
+
+**Delivered:** unrouted-write warnings are recorded in the local trace (20 entries per decision plus `warnings_total`) and counted by `sdlc_trace.py summary` and `export`. No allow/deny decision and no hook output changed.
+
+**Still open** (accepted at Gate 3 or pre-existing; none is scheduled unless listed)
+
+| Item | Summary | Where it goes |
+| :--- | :--- | :--- |
+| R2-3, R2-4, R3-1 | guard corpus lacks destructive-command, route-state and `enforce` cases; fixture capture script not in the repository; some mutants survive, including environment-secret redaction for warnings | test follow-up |
+| SEC-I1-02 | a URL password inside a normalised path is still recorded in the local trace | redaction packet (with D-C) |
+| SEC-I1-03, SEC-I1-04, m-5 | counts are entries, not targets; `export` counts only events bound to a work item; malformed events | I2b and before I5 uses the counts |
+| SEC-I1-05, SEC-I1-06, m-7 | wording and test gaps; commit history | no action planned |
+| Pre-existing | long deny reasons exceed the hook timeout; host behaviour on a timeout is unknown; the trace store is not tamper-evident; redaction patterns are quadratic | PLAN-016 and the redaction packet |
+| No trace summary for PLAN-018 | no event in the local store is bound to it | I2b |
+
+**Process lessons for I0:** mutation check per criterion with recorded results; resource bound table for every per-call data path; a test that compares any shortcut of a protective step with the original path; golden outputs captured from the baseline and independent of the host; a Gate 2 condition to evidence table in the digest.
+
+**Next:** packet I0, to be proposed for Gate 2. All other packets remain not proposed.

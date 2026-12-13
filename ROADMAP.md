@@ -136,6 +136,15 @@
 - [x] **Wave 2 (`P1`):** เพิ่ม `.sdlc/active-route.json` (`active-route.schema.json`, human-TTY `scripts/sdlc_route.py` ใช้ Win32 `GetConsoleMode` ป้องกัน `NUL`/`DEVNULL` bypass บน Windows), `sdlc_hook.py context-sync` ฉีด `[sdlc-state]` capsule ข้าม `/compact` และ model switch, Stage-Aware `PreToolUse` gate, และ `PLAN-xxx` trace binding/schema parity
 - [x] **Wave 3 (`P2`):** ปรับ `AGENTS.md` เป็น 1-Hop Kernel (`92` บรรทัด ≤ `250`), เพิ่มกฎ `RCA → Solution → Postmortem`, และเพิ่ม `scripts/validate-pr-governance.py` บังคับ Change Digest ใน CI สำหรับ High-Risk / Framework PRs (CI matrix 6/6 ผ่านรวม `windows-latest`)
 
+### Enforced Governance & Telemetry (PLAN-018) — 🟡 Implemented (I1)
+
+> [แผนแม่และ closeout](docs/plans/plan-018-enforced-governance-telemetry-personas.md) · [ผลรีวิว I1](docs/plans/plan-018-i1-implementation-review.md) · [PR #38](https://github.com/chakrits/ai-agent-framework/pull/38) merge ที่ `3efb9a0` เมื่อ 2026-12-13
+
+- [x] I1: บันทึก warning ของการเขียนนอก route ลง trace และนับใน `summary`/`export` โดยไม่เปลี่ยนการตัดสินของ guard (Gate 3 อนุมัติเฉพาะ I1)
+- [ ] I0: ให้ plan template และ validator บังคับ mutation check, เพดานทรัพยากร และตารางเงื่อนไข Gate 2 (รอ Gate 2)
+- [ ] packet ที่เหลือ (I1b ถึง I9) และ decision record DR-1 ถึง DR-6 ยังไม่ได้เสนอ
+- [ ] ข้อที่ยังเปิดของ I1: test gap (R2-3, R2-4, R3-1) และ redaction ของ URL password ใน trace (ดู Closeout)
+
 ### P6: Runtime Registry & Work Records — 🟡 Implemented in part
 - [x] Pilot registry `registry/runtimes.json` และ Runtime Verifier สำหรับ checkout แยกใน `runtimes/<app>/` ตรวจหลักฐานจริงกับ INT-002 แล้ว [PLAN-012 closeout](docs/plans/plan-012-runtime-pilot-and-project-pack-binding.md#8-closeout) · [PR #33](https://github.com/chakrits/ai-agent-framework/pull/33)
 - [ ] Runtime metadata สำหรับ stack FE/BE/DB/Redis/API, คำสั่ง build/test/lint/run, env, ports และ health

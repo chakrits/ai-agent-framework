@@ -9,6 +9,8 @@ verdict: changes_requested
 
 Reviewed 2026-12-06 13:03:20 +07 (Asia/Bangkok) by the independent code reviewer (did not author the change). Head `dd6680288d5fa09bc16e32cba3e8586882cf4c38`, baseline `0861d9ef8ddddff83ee672e93a8fa1dfc56bdf33` (equal to `origin/main`). `SPEC-018` is the frontmatter placeholder for the approved plan [plan-018-enforced-governance-telemetry-personas.md](plan-018-enforced-governance-telemetry-personas.md) revision 3 (packet I1, criteria C1-C4) with the Gate 2 conditions G2-1..G2-3 in [plan-018-review-response.md](plan-018-review-response.md) section 7. No work item exists for this route, so this file is the Framework-tier review record.
 
+> **Superseded:** this paragraph and the sections up to "Round 2" describe `dd66802`. The current verdict and counts are in [Round 2](#round-2) (`changes_requested`, head `469ebf4`).
+
 **Result in one paragraph.** The implementation is small, correct and does what it claims: 0 Blocker. Across my own 491,400-decision guard corpus and 78 adapter fixtures run on baseline and head, I found no change to any decision, exit code, stdout or stderr. The verdict is `changes_requested` for two Majors that are evidence and test-oracle gaps, not code defects: (M-1) the binding Gate 2 condition G2-1 was not met as written, and (M-2) the C2 byte-identity criterion is not enforced by the tests for the deny and internal-error rows (three behaviour-changing mutants pass all 16 tests). Both are closed in substance by this review's independent runs, but the in-repo oracle and the Gate 3 packet still need to be fixed or explicitly waived by the Human.
 
 ## Review Scope & Traceability Check
@@ -161,6 +163,84 @@ Applied because `risk_tier: high`. Lenses: Contrarian, Outsider, Executor, First
 - The comparison against PLAN-016's guard was not done: `origin/main` equals the baseline, so no later guard exists.
 - That the maintainer committed the protected files with the override, as the PR body says, cannot be verified from the diff.
 - The corpus and adapter scripts were run inline and are not persisted (see process observation).
+
+## Round 2
+
+Reviewed 2026-12-13 21:42 +07 (Asia/Bangkok), head `469ebf4f0a9008821ca4525811c4f829f4bf4ec0`, baseline `0861d9e` (still equal to `origin/main`). Commits reviewed: `ebb68d8`, `e55290c`, `e701d98`, `469ebf4`. This is the last review inside the plan's budget (W6). The sections above describe `dd66802`; this section supersedes their verdict.
+
+**Verdict: `changes_requested`. Blocker 0, Major 1 (R2-1), new Minor 4, carried-over open Minor 2.** Every round-1 Major is closed. R2-1 is a redaction regression introduced by the round-1 fix.
+
+**W6 class statement for R2-1.** The symptom (partial secret recorded) is new. The reason it shipped is a class round 1 already found: a test weaker than its criterion (RC-K). Plan W1 requires "each entry through the same `_prep`" and C3 requires a secret-shaped token in a path to be redacted, but the only redaction test uses one short path, has no straddle case, and passes when entries after the first are not redacted at all. The new bound also came from the unbounded-resource fix (RC-L). I therefore read W6 as **triggered: I1 stops and returns to the Human with an RCA.** Someone who classifies by symptom alone would call it a new class; that reading is the Human's to make, not mine to assume.
+
+### Round-1 findings
+
+| Finding | Status | Evidence |
+| :--- | :--- | :--- |
+| M-1 G2-1 comparison not in the test file | **Closed** | `TestGuardDecisionsMatchTheBaseline` compares `allowed`, `reasons`, `warnings` on 796 recorded cases. I ran the fixture against baseline and head guards myself: 0 differences on both. Breadth limits are R2-3. |
+| M-2 deny and internal-error rows not byte-pinned | **Closed** | `hook_outputs_0861d9e.json` has 29 rows compared by exact equality. I re-captured all rows independently from a `git archive 0861d9e` tree and from head: 0 differences each. Mutants adding warning data to deny stderr, to Antigravity allow stdout, and to stderr on a two-target patch are killed. |
+| m-1 symmetric fixture | **Closed** | `TestCountersAreNotSymmetric`; counter-swap mutant killed. |
+| m-2 unbounded warning entries | **Closed for warnings** | 20-entry cap with exact `warnings_total`. 3,000-target patch: 5,473 B and 0.35 s (baseline 2,608 B, 0.34 s). 300 long names: 0.22 s (baseline 0.18 s). Unbounded `reasons` on the deny path is pre-existing (observation below). |
+| m-3 schema untested | **Closed** | Removing `warnings_total` or changing `maxItems` is killed. |
+| m-4 "0" shown for no data | **Closed in behaviour** | Text and Markdown print `n/a (no warning data)`. Only one direction is tested (R2-4). |
+| m-5 missing or non-boolean `allowed` | **Open (accepted risk)** | Code unchanged; still in neither counter. Malformed data only. |
+| m-6 claim precision | **Closed** | Digest and PR body now say the hook prints nothing new and that the agent can read the local trace. |
+| m-7 commit structure | **Open** | History unchanged; `e701d98` also failed Windows CI. Squash on merge. |
+| m-8 manual | **Closed** | `agent-trace-manual.md` describes the counters, the cap and the export limitation. |
+| m-9 policy coupling | **Closed** | Named in the test module docstring. |
+
+### Judgement on `469ebf4` (realpath stub) and the golden fixtures
+
+- The stub does **not** weaken C1/G2-1 for I1. The diff of `guard.py`, `commands.py`, `paths.py`, `policy.json`, `route_state.py`, `agy_adapter.py`, `redact.py` against baseline is empty, and on macOS with the real `realpath` baseline and head give 0 differences on the same 796 cases (each differs from the stubbed fixture in the same 82 cases, the count the commit message cites).
+- What the fixture no longer covers: the symlink/realpath re-check (`check_path` at depth 1) and host-specific path resolution. A regression there would not be caught by this file.
+- The fixture is what the baseline produces: 0 differences when replayed on baseline with the stub. The hook goldens are byte-equal to my own capture.
+- The stubbed comparison is stated in the test docstring and digest. The capture script for the guard fixture is not committed (R2-3).
+
+### Guard mutants against the new fixture
+
+`guard.py` and `commands.py` are unchanged by this PR, so this measures what the tests would catch, not a defect in the change. Each mutant was run against the new test file, and the survivors were then run against the full suite in a complete `git archive 469ebf4` export with a fresh git repository (unmutated control: `Ran 381`, OK, 4 skipped). An earlier attempt in a partial copy failed its own control and is not used.
+
+| Guard mutant | New test file | Full suite (new failures vs control) |
+| :--- | :--- | :--- |
+| force-push reason text changed | killed (by the hook output goldens) | not run |
+| warning de-duplication removed | killed | not run |
+| realpath re-check removed | survived | caught: 12 failures, including `test_new_file_below_a_symlinked_directory_is_judged_by_its_real_location` |
+| warnings from the realpath re-check dropped | survived | **survived** |
+| plan-stage block reason text changed | survived | **survived** |
+| `allowed_write_globs` reason text changed | survived | **survived** |
+| `enforce` mode reason text changed | survived | **survived** |
+| committed-test reason text changed | survived | **survived** |
+| missing-`file_path` fail-closed reason text changed | survived | **survived** |
+
+The six suite-wide survivors are coverage gaps in the repository's tests for unchanged code. They do not change the verdict or the counts. Their absence from the baseline fixture is what R2-3 records.
+
+### New findings
+
+| ID | Severity | Location | Finding and evidence | Required action |
+| :--- | :--- | :--- | :--- | :--- |
+| R2-1 | **Major** (class: see statement above) | `trace.py:293` (`w[:_WARNING_PRE_CUT]`), introduced by `ebb68d8`; `tests/test_hook_warnings.py:227-231` | Warnings are cut at 1,000 characters **before** redaction, while reasons keep the slack of 4,096 that exists so a secret straddling a cut cannot leak partially. When redactable text earlier in the same warning shrinks, a secret straddling character 1,000 moves inside the 500-byte output and no longer matches its pattern. Reproduced with synthetic values through `build_event` and the hook: 24 characters of a token, a whole URL password, and 40 characters of an environment-variable secret were recorded in `decision.warnings`; `dd66802` redacted all three. Violates plan W1 (same `_prep` as reasons) and C3 (token redacted). The mutant "redact only the first entry" also passes all 25 tests. Limits on impact: it needs more than about 500 characters of secret-shaped text ahead of the secret in one path, the store is local and gitignored, and `input.file_path` is still redacted. Whether this counts as a data leak for Blocker purposes is for the security audit; I did not classify it as one. | Redact with the same slack as reasons and re-measure the time bound, or after a pre-cut drop the trailing partial run (back to the last `/` or whitespace) before redacting. Add the straddle cases and a two-entry redaction test. |
+| R2-2 | Minor | `trace.py:34, 36` | The comment explaining `_PRE_CUT_SLACK` was moved onto the end of the `_WARNING_PRE_CUT` line, where it states the opposite of what that constant does (see R2-1). The truncation marker on a pre-cut warning also reports the cut size, not the original size. | Restore the comment to line 34. |
+| R2-3 | Minor (class: test weaker than claim) | `tests/test_hook_warnings.py:165-192`; `guard_decisions_0861d9e.json` | The 796 cases hold **no** destructive-command reason (force push, hard reset), no route-state reason (plan stage, `allowed_write_globs`, missing approval), no `enforce` mode, no committed-test reason and no fail-closed reason: the corpus is one unrouted repo, `warn` mode, empty env, nothing tracked. The capture script is not in the repository, so the fixture cannot be regenerated as the docstring asks. PR body does not mention the realpath stub. G2-1 is met as written and my round-1 corpus covered these families. | Commit the capture script and add route-state and destructive-command rows. |
+| R2-4 | Minor (class: test weaker than claim) | `tests/test_hook_warnings.py` | Surviving mutants that change real behaviour: pre-cut lowered to 500 or 90 (paths silently truncated); `n/a` chosen from `warning_items` instead of `events_with_warning_data`, so a store that was checked and had zero warnings prints "no data"; zero rows left in Markdown next to `n/a`; non-PreToolUse events counted. Others (keeping the last 20, `total >` instead of `>=`, bool and string coercion, non-boolean `allowed`) are equivalent or unspecified. | Add: two-entry token redaction; a data-with-zero-warnings text and Markdown assertion; one PostToolUse event in the count fixture. |
+| R2-5 | Minor (process) | `plan-018-review-response.md` section 9; digest section 5 | The cap, `warnings_total` and the `n/a` text change the design approved at Gate 2. The digest attributes D-A..D-D to the Human, but the response still lists them as decisions to be made and records no approval time or wording; the plan is not amended. I cannot verify the approval. It is disclosed, so it is not a silent deviation, and no G2 condition changes. | Record the decision and timestamp in the response before Gate 3. |
+
+**Observation, pre-existing, not counted:** `reasons` is still unbounded and cut at 4,596 characters before quadratic patterns. A 300-target patch with 4,000-character names into a protected path took 12.77 s on baseline and 12.06 s on head (3,000 short protected targets: 256 KB of trace on both). The PR body's "11.54 s to 0.21 s" holds for the allowed case only. It belongs with the redaction packet (D-C).
+
+### Verification (round 2)
+
+| Check | Observed |
+| :--- | :--- |
+| `unittest tests.test_hook_warnings`; `discover -s tests` | `Ran 25` OK; `Ran 381` OK (skipped=4) |
+| `gh pr checks 38`; run `49121540996` log, head `469ebf4` | 6/6 pass; each `Ran 381 tests`, `OK (skipped=4)`, including py3.10 |
+| `ast.parse(feature_version=(3,10))` on changed Python files | parses; local 3.10 interpreter still not run |
+| governance, digest, adapter parity, contracts, context budget, `git diff --check`, contract evals | all pass (evals 10/10) |
+| `guard_diff_fuzz.py --base 0861d9e --n 3000` | 0 and 0 (shell commands, `.allowed` only) |
+| Scope | no decision file or `redact.py` changed; no pre-existing test modified or deleted |
+| Time-bound tests, 6 repeats | all pass, about 0.63 s per pair |
+| Digest and PR body | counts (381, 25 new, 29 rows, 796) match; the author's "19/19 mutants" comes from an uncommitted scratch run I could not repeat, and my own set found survivors (R2-4) |
+
+Not verified: host behaviour when a hook times out; Windows and Python 3.10 by my own run (CI only); the security report held outside the repository; the Human decisions D-A..D-D.
+
+**Next step for the Human:** under W6, decide how I1 proceeds. My recommendation: authorise one narrow fix for R2-1 (a few lines in `trace.py` plus the straddle and two-entry tests), verified by re-running those probes, instead of a further open review round; and record the D-A..D-D decision.
 
 ## Gate 3 Human Sign-Off
 - **Reviewer:** `[Human Maintainer / Tech Lead]`

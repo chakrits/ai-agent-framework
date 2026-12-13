@@ -15,8 +15,8 @@
 | ไฟล์ | ทำอะไรกับไฟล์นี้ | เปลี่ยนเพื่อใช้กับงานอะไร |
 | :--- | :--- | :--- |
 | `scripts/sdlc_hook.py` | ส่ง `warnings` ให้ตัวบันทึก (ไม่แตะ output หรือ exit code) | ให้ trace รู้คำเตือน |
-| `scripts/sdlc_guard/trace.py` | เก็บไม่เกิน 20 รายการ ตัดรายการละ 1,000 ตัวอักษรก่อน redact และเก็บ `warnings_total` ที่เป็นจำนวนจริง | จำกัดขนาดและเวลา (รีวิวความปลอดภัย SEC-I1-01) |
-| `scripts/sdlc_guard/trace_cli.py` | ตัวนับ 4 ตัวใน `summary`/`export` ใช้ `warnings_total` ตรวจชนิดข้อมูล และแสดง `n/a (no warning data)` เมื่อไม่มีข้อมูล | วัดความถี่โดยไม่ทำให้ event เก่าดูเหมือนศูนย์ |
+| `scripts/sdlc_guard/trace.py` | เก็บไม่เกิน 20 รายการ redact และตัดแบบเดียวกับ `reasons` และเก็บ `warnings_total` ที่เป็นจำนวนจริง | จำกัดขนาดและเวลา (รีวิวความปลอดภัย SEC-I1-01) |
+| `scripts/sdlc_guard/trace_cli.py` | ตัวนับ 4 ตัวใน `summary`/`export` ใช้ `warnings_total` ตรวจชนิดของ `warnings` และ `warnings_total` (ไม่ได้ตรวจ field อื่น) และแสดง `n/a (no warning data)` เมื่อไม่มีข้อมูล | วัดความถี่โดยไม่ทำให้ event เก่าดูเหมือนศูนย์ |
 | `docs/contracts/trace-event.schema.json` | `decision.warnings` (สูงสุด 20) และ `warnings_total` แบบ optional | event เก่ายังถูกต้อง |
 | `tests/test_hook_warnings.py` (25 ข้อ) | golden เทียบ baseline ทุกแถว adapter, corpus การตัดสินของ guard, เพดานขนาด/เวลา, fixture ตัวนับแบบไม่สมมาตร, test schema | ปิด M-1, M-2 และ Minor ที่รีวิวพบ |
 | `tests/fixtures/hook_outputs_0861d9e.json`, `guard_decisions_0861d9e.json` | ผลที่จับจากการรัน baseline `0861d9e` จริง (29 แถว hook, 796 การตัดสิน, วิธีจับอยู่ใน `_meta`) | oracle ที่ผู้เขียนไม่ได้พิมพ์เอง |
@@ -29,7 +29,7 @@
 1. `guard.decide` ตัดสินเหมือนเดิมทุกอย่างและสร้าง `warnings` เหมือนเดิม (หนึ่งรายการต่อเป้าหมายที่เขียน และ **อีกหนึ่งรายการเมื่อ path เป็น symlink ที่ชี้ไป path อื่น**) hook ส่งต่อให้ตัวบันทึก
 2. ตัวบันทึกเก็บ 20 รายการแรก (รายการละไม่เกิน 500 ไบต์หลัง redact) และ `warnings_total` ถ้าปิด trace หรือเขียนไม่ได้ จะไม่มี event แต่ผลตัดสินและข้อความที่ hook พิมพ์เหมือนเดิม
 3. `summary`/`export` นับ `warning_items` (ผลรวมของ `warnings_total` หน่วยเป็นรายการ ไม่ใช่เป้าหมาย), `allowed_calls_with_warning`, `denied_calls_with_warning` (ต่อหนึ่งการเรียกเครื่องมือ) และ `events_with_warning_data` (ตัวหาร) event เก่าที่ไม่มี key อยู่นอกตัวหารและแสดง `n/a` ไม่มีข้อความ warning ในรายงานที่ใช้ commit ได้
-4. **ข้อจำกัดที่รู้:** `export` กรองตาม work item จึงนับเฉพาะ event ที่ผูกงาน (การเขียนที่ยังไม่มี route ส่วนใหญ่จึงไม่ถูกนับ แก้โดย packet I2b); ผู้อ่าน `show --json` เห็นข้อความเต็ม; trace store ไม่ใช่หลักฐานกันการแก้ไข (guard มองไม่เห็นหลายวิธีเขียน/ลบ `.sdlc/traces` เป็นปัญหาที่มีมาก่อน) packet I5 จึงไม่ควรใช้ตัวเลขนี้เป็นหลักฐานเดียว; regex ของ redaction เป็นกำลังสองบนข้อความยาว (มีมาก่อน) เปลี่ยนที่ I1 เพียงจำกัดความยาวและจำนวนข้อความที่ส่งเข้ามันเท่านั้น
+4. **ข้อจำกัดที่รู้:** `export` กรองตาม work item จึงนับเฉพาะ event ที่ผูกงาน (การเขียนที่ยังไม่มี route ส่วนใหญ่จึงไม่ถูกนับ แก้โดย packet I2b); ผู้อ่าน `show --json` เห็นข้อความเต็ม; trace store ไม่ใช่หลักฐานกันการแก้ไข (guard มองไม่เห็นหลายวิธีเขียน/ลบ `.sdlc/traces` เป็นปัญหาที่มีมาก่อน) packet I5 จึงไม่ควรใช้ตัวเลขนี้เป็นหลักฐานเดียว; regex ของ redaction เป็นกำลังสองบนข้อความยาว (มีมาก่อน) I1 จำกัดเฉพาะจำนวน warning ที่บันทึก (20) การบันทึก warning เลวร้ายสุดประมาณ 1 วินาที ซึ่งไม่ครอบคลุมเวลาทั้ง hook: คำสั่งที่ถูกปฏิเสธและมีเหตุผลยาวจำนวนมากเกิน timeout 30 วินาทีอยู่แล้วทั้งบน baseline; redact หลัง normalize path ยังมีช่องว่างใน trace ในเครื่อง; `warnings_total` ปลอมไม่มีเพดาน
 
 ## 4. ลองใช้งาน / ทดสอบเองได้อย่างไร (Try It Yourself)
 ```bash
@@ -40,7 +40,7 @@ python3 -I scripts/guard_diff_fuzz.py --base 0861d9ef8ddddff83ee672e93a8fa1dfc56
 SDLC_TRACE_LEVEL=off python3 -B -m unittest discover -s tests
 ```
 
-## 5. หลักฐานอ้างอิงที่ตรวจผ่านแล้ว (Verified Evidence)
+## 5. หลักฐานอ้างอิงที่ตรวจผ่านแล้ว (Verified Evidence)\n- **รีวิวรอบ 2 (`469ebf4`):** โค้ด `changes_requested` (Major 1: R2-1 เศษ secret ใน `warnings` จากการ pre-cut), ความปลอดภัย `approved_for_human_gate` (จัดเรื่องเดียวกันเป็น Low) Human อนุญาตข้อยกเว้น W6 เพื่อแก้ R2-1 (response §10); **การแก้ R2-1 ยังไม่มีรีวิวอิสระ** หลังแก้ (`471965c`, worktree จริง): ชุดเต็ม 381 ผ่าน skip 4, validator และ contract evals ผ่าน, `guard_diff_fuzz` 0/0; ตัวเลขขนาด/เวลาและ mutation check ด้านล่างวัดก่อนการแก้นี้ และ mutation check รันจากสคริปต์นอก repo
 - **Specs / Review:** [plan-018-enforced-governance-telemetry-personas.md](../plans/plan-018-enforced-governance-telemetry-personas.md) (revision 3, Gate 2 ของ I1 อนุมัติ 2026-12-06 12:06:24 +07), [plan-018-review.md](../plans/plan-018-review.md) (รีวิวแผน 3 รอบ), [plan-018-i1-implementation-review.md](../plans/plan-018-i1-implementation-review.md) (รีวิวโค้ดอิสระรอบ 1: `changes_requested`, Major 2), รายงานความปลอดภัยอิสระรอบ 1 (`changes_requested`, Medium 1; เก็บนอก repo), [plan-018-review-response.md](../plans/plan-018-review-response.md) §8–§9 (RCA RC-K ถึง RC-N และการตัดสินใจ D-A ถึง D-D ของ Human)
 - **ตารางเงื่อนไข Gate 2 → หลักฐาน → ผล**
 

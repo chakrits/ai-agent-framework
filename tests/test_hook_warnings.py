@@ -254,21 +254,20 @@ class TestWarningsAreRecorded(HookCase):
         self.assertTrue(all(len(w) < 600 for w in ev["decision"]["warnings"]))  # 500 bytes kept plus the truncation marker
         self.assertLess(elapsed, 5.0)
 
-    def test_no_warning_longer_than_the_cut_reaches_the_redactor(self) -> None:
-        seen: list[int] = []
-        real = trace._prep
-
-        def spy(text, limit, env):
-            seen.append(len(text))
-            return real(text, limit, env)
-
-        decision = {"allowed": True, "reasons": [], "warnings": ["w" * 4000] * 50}
-        with mock.patch.object(trace, "_prep", spy):
-            event = trace.build_event({"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write"},
-                                      platform="claude", env={}, repo_root=str(ROOT), decision=decision)
-        self.assertEqual(len(event["decision"]["warnings"]), MAX_RECORDED)
-        self.assertEqual(event["decision"]["warnings_total"], 50)
-        self.assertLessEqual(max(seen), 1000)  # the redaction patterns are quadratic on long runs
+    def test_warnings_are_redacted_exactly_like_reasons(self) -> None:
+        # Redactable text ahead of a secret shrinks, which pulls whatever follows into the 500 bytes that are kept.
+        # A warning cut shorter than a reason before redaction would then keep a fragment of the secret.
+        token = "ghp_" + "Z9" * 20  # sdlc-allow-secret (synthetic token shape used to test redaction)
+        filler = ("token=" + "q" * 300 + " ") * 2
+        texts = [filler + "p" * (start - len(filler) - 1) + "/" + token for start in (700, 976, 996, 1500, 3000)]
+        decision = {"allowed": True, "reasons": texts, "warnings": texts}
+        event = trace.build_event({"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write"},
+                                  platform="claude", env={}, repo_root=str(ROOT), decision=decision)
+        recorded = event["decision"]
+        self.assertEqual(recorded["warnings"], recorded["reasons"])
+        for i, entry in enumerate(recorded["warnings"]):
+            with self.subTest(entry=i):
+                self.assertNotIn(token[:8], entry)
 
     def test_total_counts_what_the_guard_returned_not_what_was_kept(self) -> None:
         self.run_hook("codex", self.codex_patch(*[f"scripts/n{i}.py" for i in range(MAX_RECORDED + 5)]))

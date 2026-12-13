@@ -79,12 +79,31 @@ def is_tool_result(ev: dict[str, Any]) -> bool:
     return ev.get("event") in {"PostToolUse", "PostToolUseFailure"} or is_blocked(ev)
 
 
+def _warning_count(ev: dict[str, Any]) -> int | None:
+    """Warnings the guard raised for a PreToolUse decision, or None for events recorded without the key (before PLAN-018 I1).
+
+    ``warnings_total`` is the exact number when the recorder kept only the first entries; an unusable total falls back
+    to the number of entries kept. A symlinked path adds one entry for its real path, so this counts entries, not targets.
+    """
+    if ev.get("event") != "PreToolUse":
+        return None
+    decision = ev.get("decision")
+    warnings = decision.get("warnings") if isinstance(decision, dict) else None
+    if not isinstance(warnings, list):
+        return None
+    total = decision.get("warnings_total")
+    if isinstance(total, int) and not isinstance(total, bool) and total >= len(warnings):
+        return total
+    return len(warnings)
+
+
 def summarize(events: list[dict[str, Any]], scrub: Callable[[str], str] = lambda text: text) -> dict[str, Any]:
     results = [e for e in events if is_tool_result(e) and e.get("tool_name")]
     durations = [e["duration_ms"] for e in results if isinstance(e.get("duration_ms"), (int, float))]
     reasons = Counter(r for e in events if is_blocked(e) for r in e["decision"].get("reasons", []))
     # Scrub before cutting: a path split by the cut would no longer match the string being replaced.
     commands = Counter(scrub(e["input"]["command"].splitlines()[0])[:100] for e in results if e.get("input", {}).get("command"))
+    with_data = [(e, n) for e in events if (n := _warning_count(e)) is not None]
     return {
         "sessions": len({e.get("session_id") for e in events}),
         "events": len(events),
@@ -97,6 +116,10 @@ def summarize(events: list[dict[str, Any]], scrub: Callable[[str], str] = lambda
         "efforts": dict(Counter(e.get("effort") for e in events if e.get("effort"))),
         "permission_modes": dict(Counter(e.get("permission_mode") for e in events if e.get("permission_mode"))),
         "block_reasons": dict(reasons.most_common(10)),
+        "warning_items": sum(n for _, n in with_data),
+        "allowed_calls_with_warning": sum(1 for e, n in with_data if n and e["decision"].get("allowed") is True),
+        "denied_calls_with_warning": sum(1 for e, n in with_data if n and e["decision"].get("allowed") is False),
+        "events_with_warning_data": len(with_data),
         "top_commands": dict(commands.most_common(5)),
         "first_ts": events[0].get("ts") if events else None,
         "last_ts": events[-1].get("ts") if events else None,
@@ -185,11 +208,27 @@ def cmd_summary(events: list[dict[str, Any]], args: argparse.Namespace, ctx: dic
     for label in ("models", "efforts", "permission_modes"):
         if data[label]:
             print(f"  {label}: " + ", ".join(f"{k}={v}" for k, v in data[label].items()))
+    if data["events_with_warning_data"]:
+        print(f"  warnings: warning_items={data['warning_items']} allowed_calls_with_warning={data['allowed_calls_with_warning']} "
+              f"denied_calls_with_warning={data['denied_calls_with_warning']} events_with_warning_data={data['events_with_warning_data']}")
+    else:
+        print("  warnings: n/a (no warning data)")
     for name, n in sorted(data["tools"].items(), key=lambda kv: -kv[1]):
         print(f"  tool {name:<14} {n}")
     for reason, n in data["block_reasons"].items():
         print(f"  blocked x{n}: {reason}")
     return 0
+
+
+def _warning_rows(data: dict[str, Any]) -> list[str]:
+    if not data["events_with_warning_data"]:
+        return ["| Warning data | n/a (no warning data) |"]
+    return [
+        f"| Warning items | {data['warning_items']} |",
+        f"| Allowed calls with a warning | {data['allowed_calls_with_warning']} |",
+        f"| Denied calls with a warning | {data['denied_calls_with_warning']} |",
+        f"| Events with warning data | {data['events_with_warning_data']} |",
+    ]
 
 
 def render_markdown(data: dict[str, Any], work_item: str) -> str:
@@ -206,6 +245,7 @@ def render_markdown(data: dict[str, Any], work_item: str) -> str:
         f"| Models | {', '.join(f'{k} ({v})' for k, v in data['models'].items()) or '-'} |",
         f"| Effort levels | {', '.join(f'{k} ({v})' for k, v in data['efforts'].items()) or '-'} |",
         f"| Permission modes | {', '.join(f'{k} ({v})' for k, v in data['permission_modes'].items()) or '-'} |",
+        *_warning_rows(data),
         f"| Window | {data['first_ts']} → {data['last_ts']} |",
         "",
         "## Tool calls", "", "| Tool | Count |", "| :--- | ---: |",

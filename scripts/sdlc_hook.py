@@ -142,7 +142,9 @@ def _trace(payload: dict, platform: str, decision: guard.Decision | None = None)
         platform=platform,
         repo_root=_repo_root(),
         env=os.environ,
-        decision=None if decision is None else {"allowed": decision.allowed, "reasons": list(decision.reasons)},
+        decision=None
+        if decision is None
+        else {"allowed": decision.allowed, "reasons": list(decision.reasons), "warnings": list(decision.warnings)},
     )
 
 

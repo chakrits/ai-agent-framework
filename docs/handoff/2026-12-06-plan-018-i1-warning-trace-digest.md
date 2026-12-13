@@ -1,7 +1,7 @@
 # Change Digest — PLAN-018 packet I1 (บันทึกและนับ warning ของการเขียนนอก route) — revision 2 หลังรีวิวอิสระรอบ 1
 
 - **Work Item / Branch:** `PLAN-018` packet `I1` (`docs/PLAN-018-enforced-governance-telemetry-personas`, PR #38)
-- **Date (`Asia/Bangkok`):** `2026-12-06 13:55:00 +07`
+- **Date (`Asia/Bangkok`):** `2026-12-13 21:25:00 +07`
 - **Target Audience:** Human Maintainer / Reviewer
 
 ---
@@ -51,11 +51,11 @@ SDLC_TRACE_LEVEL=off python3 -B -m unittest discover -s tests
 | G2-2 marker คนละค่าใน warning, reason, command | `test_warning_marker_never_reaches_the_reports`; `show --json` ระบุเป็นผู้อ่านในเครื่อง | ครบ |
 | G2-3 mixed store 4 event ได้ 3, 1, 1, 3 ทั้ง 3 รูปแบบ | `test_gate2_mixed_store_counts_in_json_text_and_export` + fixture ไม่สมมาตร (7, 2, 1, 4) | ครบ |
 
-- **Checks Executed (macOS, Python 3.14, ใน scratch copy ที่มีเนื้อหาเดียวกับ patch `i1-fix-protected.patch`; ต้องรันซ้ำหลัง maintainer apply):**
+- **Checks Executed (macOS, Python 3.14, ใน worktree จริงที่ `e55290c` หลัง maintainer commit ไฟล์ protected ใน `ebb68d8`; 2026-12-13):**
   - `python3 -B -m unittest discover -s tests` → `Ran 381 tests` `OK (skipped=4)` (baseline `0861d9e`: 356; test ใหม่ 25)
   - `sync-adapters --check`, `validate-context-budget`, `validate-contracts --check-defaults` → `PASSED`; contract evals `10/10`; `git diff --check` สะอาด
-  - **Mutation check:** 19 mutant (deny stderr/reason มี warning, internal-error เปลี่ยน, allow path พิมพ์ context, สลับตัวนับ, ลบ schema, ไม่มีเพดาน/pre-cut, total ผิด, event เก่านับเป็นข้อมูล, รั่วลง export, ข้าม redaction, แก้ข้อความ/ผลของ guard, ลบ dedupe, ไม่บันทึก warning) ถูกจับครบ 19/19 (รอบแรกของผมรอด 3 ตัว: M08, M17, M18; แก้ test แล้ว)
-  - **ขนาดและเวลา (สคริปต์เดียวกับที่ผู้ตรวจใช้ยืนยัน):** `apply_patch` 3,000 เป้าหมาย trace 397 KB เป็น 5.2 KB เวลา 0.46 วินาทีเป็น 0.30 วินาที; 300 เป้าหมายชื่อยาว 4,000 ตัว 11.54 วินาทีเป็น 0.21 วินาที (baseline 0.17)
-  - `guard_diff_fuzz.py --base 0861d9e --n 3000` (ก่อนการแก้รอบนี้ ไม่แตะ guard): base-deny/this-allow = 0, everyday base-allow/this-deny = 0 (เครื่องมือนี้เห็นเฉพาะ `.allowed` ของคำสั่ง shell)
-- **CI:** PR #38 ที่ `dd66802` ผ่านครบ 6 jobs (Ubuntu, macOS, Windows × Python 3.10, 3.12) ตามที่ผู้ตรวจอ่านจาก `gh`; **ยังไม่มีผล CI ของ commit การแก้รอบนี้**
-- **ที่ยังไม่ได้ตรวจ (ห้ามอ่านเป็นผ่าน):** ผลรันหลัง maintainer apply patch รอบนี้; รีวิวอิสระรอบ 2 ของ implementation; การเทียบกับ guard ของ PLAN-016 (ยังไม่ merge); พฤติกรรม host เมื่อ hook หมดเวลา (ยังไม่ทราบ ตาม threat model S6-03); trace summary ของ PLAN-018 (ไม่มี event ที่ผูก `PLAN-018` ใน store จึง `export` ไม่ได้); Linux/Windows ในเครื่อง (อาศัย CI)
+  - **Mutation check (รันใน scratch copy ที่เนื้อหาโค้ดตรงกับ `ebb68d8`):** 19 mutant (deny stderr/reason มี warning, internal-error เปลี่ยน, allow path พิมพ์ context, สลับตัวนับ, ลบ schema, ไม่มีเพดาน/pre-cut, total ผิด, event เก่านับเป็นข้อมูล, รั่วลง export, ข้าม redaction, แก้ข้อความ/ผลของ guard, ลบ dedupe, ไม่บันทึก warning) ถูกจับครบ 19/19 (รอบแรกของผมรอด 3 ตัว: M08, M17, M18; แก้ test แล้ว)
+  - **ขนาดและเวลา (สคริปต์วัดของผู้เขียน รันใน scratch copy เดียวกัน วันที่ 2026-12-06):** `apply_patch` 3,000 เป้าหมาย trace 397 KB เป็น 5.2 KB เวลา 0.46 วินาทีเป็น 0.30 วินาที; 300 เป้าหมายชื่อยาว 4,000 ตัว 11.54 วินาทีเป็น 0.21 วินาที (baseline 0.17)
+  - `guard_diff_fuzz.py --base 0861d9e --n 3000`: base-deny/this-allow = 0, everyday base-allow/this-deny = 0 (เครื่องมือนี้เห็นเฉพาะ `.allowed` ของคำสั่ง shell)
+- **CI:** `dd66802` (ก่อนการแก้) ผ่านครบ 6 jobs; ผล CI ของ commit การแก้รอบนี้ดูที่ check ของ PR #38 (เอกสารนี้เขียนก่อน push)
+- **ที่ยังไม่ได้ตรวจ (ห้ามอ่านเป็นผ่าน):** รีวิวอิสระรอบ 2 ของ implementation; การเทียบกับ guard ของ PLAN-016 (ยังไม่ merge); พฤติกรรม host เมื่อ hook หมดเวลา (ยังไม่ทราบ ตาม threat model S6-03); trace summary ของ PLAN-018 (ไม่มี event ที่ผูก `PLAN-018` ใน store จึง `export` ไม่ได้); Linux/Windows ในเครื่อง (อาศัย CI)

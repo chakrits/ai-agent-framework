@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.8.0](https://github.com/chakrits/ai-agent-framework/compare/v0.7.0...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* **PLAN-018:** enforce framework plan quality and bounded governance validation ([c0142e9](https://github.com/chakrits/ai-agent-framework/commit/c0142e9dce610f98ddd7e432e7abb1f0fdf5805e))
+* **PLAN-018:** enforce framework plan quality and bounded governance validation ([85cd152](https://github.com/chakrits/ai-agent-framework/commit/85cd15292da2e6cc31e60fd80a088a1b69e273c5))
+
 ## [0.7.0](https://github.com/chakrits/ai-agent-framework/compare/v0.6.0...v0.7.0) (2026-12-13)
 
 

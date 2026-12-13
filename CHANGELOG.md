@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.7.0](https://github.com/chakrits/ai-agent-framework/compare/v0.6.0...v0.7.0) (2026-12-13)
+
+
+### Features
+
+* **trace:** record and count unrouted-write warnings (PLAN-018 I1) ([3efb9a0](https://github.com/chakrits/ai-agent-framework/commit/3efb9a09d69fe96b2decbb7c2c377a4e7c24e0dd))
+* **trace:** record and count unrouted-write warnings (PLAN-018 I1) ([5658fe6](https://github.com/chakrits/ai-agent-framework/commit/5658fe66e33576ab6a0f13d80a05928ec4d18fea))
+
+
+### Bug Fixes
+
+* **trace:** bound recorded warnings and count totals (PLAN-018 I1) ([ebb68d8](https://github.com/chakrits/ai-agent-framework/commit/ebb68d826a332261fe295604fd15b97f4766ca41))
+* **trace:** redact recorded warnings like reasons (PLAN-018 I1) ([471965c](https://github.com/chakrits/ai-agent-framework/commit/471965c2cd2a60b19b263608fb4a71655686c4a7))
+
 ## [0.6.0](https://github.com/chakrits/ai-agent-framework/compare/v0.5.1...v0.6.0) (2026-12-05)
 
 

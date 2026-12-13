@@ -30,3 +30,8 @@
 ## 5. หลักฐานอ้างอิงที่ตรวจผ่านแล้ว (Verified Evidence)
 - **Specs / Review:** `work/<INT-xxx>/intent.md`, `spec.md`, `REVIEW.md`
 - **Checks Executed:** `[ระบุคำสั่งและยอด pass/fail/skip จริงหลังแก้ครั้งสุดท้าย]`
+- **Condition-to-Evidence Mapping (Gate 2 / Framework PRs):**
+
+| Condition / Decision | Required Evidence | Observed Result / Ref |
+| :--- | :--- | :--- |
+| `D1` | `[หลักฐานอ้างอิงที่ตรวจผ่านแล้ว]` | `[ผลลัพธ์ / ลิงก์]` |

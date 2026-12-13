@@ -59,7 +59,7 @@ From the [response](plan-018-review-response.md) §4 and §6. A packet that lack
 | :--- | :--- | :--- | :--- |
 | **I1** | Record unrouted-write warnings in the trace and count them in the trace summary; no adapter output changes | **Merged** (PR #38, `3efb9a0`, 2026-12-13); see Closeout | none |
 | I1b | Deliver a fixed warning text (no paths, no file names) to the model on hosts proven by a planted-marker probe; record-only for unknown hosts and versions; permission flow checked before and after | Not proposed | I1 data; host probe; recipient payload table |
-| I0 | Plan template sections for W1–W4 (including both matrices) and a validator check for framework plans (closes PLAN-013 CA-1) | Next | I1 reviewed |
+| [I0](plan-018-i0-plan-quality.md) | W1–W4 framework template, both matrices and validator for PLAN-013 CA-1 | Gate 3 approved | I1 reviewed and merged |
 | I2a | Stable `rule_id` for every deny reason | Not proposed | Rebase on PLAN-016's first merged guard increment |
 | I2b | Work attribution under GC-02: a bound session must pass the checkout and tool-pair checks before any route value is used; conflicts are recorded as unknown; branch names only as a separate hint never used in export | Not proposed | I2a; fixtures for conflicting route, binding and worktree |
 | I3a | Stage-aware work-item validation in CI | Not proposed | Stage-to-artifact table derived from the route stages |
@@ -209,4 +209,4 @@ The next review is the second review of I1 and the last within budget. If it fin
 
 **Process lessons for I0:** mutation check per criterion with recorded results; resource bound table for every per-call data path; a test that compares any shortcut of a protective step with the original path; golden outputs captured from the baseline and independent of the host; a Gate 2 condition to evidence table in the digest.
 
-**Next:** packet I0, to be proposed for Gate 2. All other packets remain not proposed.
+**Next:** [Packet I0](plan-018-i0-plan-quality.md) received [Human Gate 3 approval](plan-018-i0-review.md#6-human-gate-3) with [verification trace](../handoff/plan-018-i0-trace.md). See the I0 packet for its own Gate 2 decision.

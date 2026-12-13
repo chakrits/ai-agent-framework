@@ -163,22 +163,32 @@ class TestAdapterOutputsMatchTheBaseline(HookCase):
 
 
 class TestGuardDecisionsMatchTheBaseline(unittest.TestCase):
-    """C1 / G2-1: allowed, reasons and warnings of guard.decide equal the baseline on a recorded corpus."""
+    """C1 / G2-1: allowed, reasons and warnings of guard.decide equal the baseline on a recorded corpus.
+
+    guard.decide re-checks every path at its realpath, which depends on the host: on Windows `/x` resolves to a
+    drive path and adds a second warning. The fixture was captured with realpath as the identity and is compared the
+    same way, so the test compares the decision logic only; the symlink re-check has its own tests in the guard suites.
+    """
 
     def test_recorded_corpus(self) -> None:
         data = json.loads((FIXTURES / "guard_decisions_0861d9e.json").read_text(encoding="utf-8"))
         policy = guard.load_policy()
         self.assertGreaterEqual(len(data["cases"]), 500)
         with_warning = 0
-        for i, case in enumerate(data["cases"]):
-            payload = {"tool_name": case["tool"], "tool_input": case["input"], "cwd": "/r"}
-            if case.get("role"):
-                payload["agent_type"] = case["role"]
-            d = guard.decide(guard.parse_event(payload), policy, {}, "/r", bool(case["windows"]), lambda _rel: False)
-            got = {"allowed": d.allowed, "reasons": list(d.reasons), "warnings": list(d.warnings)}
-            if got != case["expect"]:
-                self.fail(f"case {i} {case['tool']} {json.dumps(case['input'])[:120]} role={case.get('role')}: {got} != {case['expect']}")
-            with_warning += bool(got["warnings"])
+        mismatches: list[str] = []
+        with mock.patch.object(os.path, "realpath", lambda path, *args, **kwargs: os.fspath(path)):
+            for i, case in enumerate(data["cases"]):
+                payload = {"tool_name": case["tool"], "tool_input": case["input"], "cwd": "/r"}
+                if case.get("role"):
+                    payload["agent_type"] = case["role"]
+                d = guard.decide(guard.parse_event(payload), policy, {}, "/r", bool(case["windows"]), lambda _rel: False)
+                got = {"allowed": d.allowed, "reasons": list(d.reasons), "warnings": list(d.warnings)}
+                if got != case["expect"]:
+                    mismatches.append(f"case {i} {case['tool']} {json.dumps(case['input'])[:120]} role={case.get('role')}: "
+                                      f"{got} != {case['expect']}")
+                with_warning += bool(got["warnings"])
+        # Report every difference at once: a host that differs shows its whole pattern in one CI run.
+        self.assertEqual(mismatches, [], f"{len(mismatches)} of {len(data['cases'])} decisions differ")
         self.assertGreaterEqual(with_warning, 100, "the corpus must exercise the warning path")
 
 

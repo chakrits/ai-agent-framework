@@ -19,7 +19,7 @@
 | `scripts/sdlc_guard/trace_cli.py` | ตัวนับ 4 ตัวใน `summary`/`export` ใช้ `warnings_total` ตรวจชนิดข้อมูล และแสดง `n/a (no warning data)` เมื่อไม่มีข้อมูล | วัดความถี่โดยไม่ทำให้ event เก่าดูเหมือนศูนย์ |
 | `docs/contracts/trace-event.schema.json` | `decision.warnings` (สูงสุด 20) และ `warnings_total` แบบ optional | event เก่ายังถูกต้อง |
 | `tests/test_hook_warnings.py` (25 ข้อ) | golden เทียบ baseline ทุกแถว adapter, corpus การตัดสินของ guard, เพดานขนาด/เวลา, fixture ตัวนับแบบไม่สมมาตร, test schema | ปิด M-1, M-2 และ Minor ที่รีวิวพบ |
-| `tests/fixtures/hook_outputs_0861d9e.json`, `guard_decisions_0861d9e.json` | ผลที่จับจากการรัน baseline `0861d9e` จริง (29 แถว hook, 714 การตัดสิน, วิธีจับอยู่ใน `_meta`) | oracle ที่ผู้เขียนไม่ได้พิมพ์เอง |
+| `tests/fixtures/hook_outputs_0861d9e.json`, `guard_decisions_0861d9e.json` | ผลที่จับจากการรัน baseline `0861d9e` จริง (29 แถว hook, 796 การตัดสิน, วิธีจับอยู่ใน `_meta`) | oracle ที่ผู้เขียนไม่ได้พิมพ์เอง |
 | `docs/guides/agent-trace-manual.md` | อธิบายตัวนับ ข้อจำกัด และ `show --json` | เอกสาร |
 | `docs/plans/plan-018-*.md`, ไฟล์นี้ | แผน, รีวิว, response/RCA | บันทึก Gate 2 และผลรีวิว |
 
@@ -47,7 +47,7 @@ SDLC_TRACE_LEVEL=off python3 -B -m unittest discover -s tests
 | เงื่อนไข | หลักฐาน | ผล |
 | :--- | :--- | :--- |
 | G2-1 diff แสดงว่า logic และ policy ไม่เปลี่ยน | ไม่มี diff ใน `guard.py`, `commands.py`, `paths.py`, `policy.json` (`git diff 0861d9e HEAD`) | ครบ |
-| G2-1 เทียบ `allowed` + `reasons` ของ base/candidate บน fixture เดียวกัน **ใน `tests/test_hook_warnings.py`** | `TestGuardDecisionsMatchTheBaseline` เทียบ `allowed`, `reasons`, `warnings` กับ 714 การตัดสินที่จับจาก baseline (ผลต่าง 0); ผู้ตรวจโค้ดอิสระเทียบเพิ่มด้วย corpus ของตนเอง 491,400 การตัดสิน ผลต่าง 0 | **ครบ** (รอบแรกเบี่ยง: ใช้สคริปต์นอก repo ที่ผมไม่ได้เรียกว่าเป็นการเบี่ยง; แก้แล้วตามการตัดสินใจ D-B) |
+| G2-1 เทียบ `allowed` + `reasons` ของ base/candidate บน fixture เดียวกัน **ใน `tests/test_hook_warnings.py`** | `TestGuardDecisionsMatchTheBaseline` เทียบ `allowed`, `reasons`, `warnings` กับ 796 การตัดสินที่จับจาก baseline (ผลต่าง 0); ผู้ตรวจโค้ดอิสระเทียบเพิ่มด้วย corpus ของตนเอง 491,400 การตัดสิน ผลต่าง 0 | **ครบ** (รอบแรกเบี่ยง: ใช้สคริปต์นอก repo ที่ผมไม่ได้เรียกว่าเป็นการเบี่ยง; แก้แล้วตามการตัดสินใจ D-B) |
 | G2-2 marker คนละค่าใน warning, reason, command | `test_warning_marker_never_reaches_the_reports`; `show --json` ระบุเป็นผู้อ่านในเครื่อง | ครบ |
 | G2-3 mixed store 4 event ได้ 3, 1, 1, 3 ทั้ง 3 รูปแบบ | `test_gate2_mixed_store_counts_in_json_text_and_export` + fixture ไม่สมมาตร (7, 2, 1, 4) | ครบ |
 
@@ -57,5 +57,6 @@ SDLC_TRACE_LEVEL=off python3 -B -m unittest discover -s tests
   - **Mutation check (รันใน scratch copy ที่เนื้อหาโค้ดตรงกับ `ebb68d8`):** 19 mutant (deny stderr/reason มี warning, internal-error เปลี่ยน, allow path พิมพ์ context, สลับตัวนับ, ลบ schema, ไม่มีเพดาน/pre-cut, total ผิด, event เก่านับเป็นข้อมูล, รั่วลง export, ข้าม redaction, แก้ข้อความ/ผลของ guard, ลบ dedupe, ไม่บันทึก warning) ถูกจับครบ 19/19 (รอบแรกของผมรอด 3 ตัว: M08, M17, M18; แก้ test แล้ว)
   - **ขนาดและเวลา (สคริปต์วัดของผู้เขียน รันใน scratch copy เดียวกัน วันที่ 2026-12-06):** `apply_patch` 3,000 เป้าหมาย trace 397 KB เป็น 5.2 KB เวลา 0.46 วินาทีเป็น 0.30 วินาที; 300 เป้าหมายชื่อยาว 4,000 ตัว 11.54 วินาทีเป็น 0.21 วินาที (baseline 0.17)
   - `guard_diff_fuzz.py --base 0861d9e --n 3000`: base-deny/this-allow = 0, everyday base-allow/this-deny = 0 (เครื่องมือนี้เห็นเฉพาะ `.allowed` ของคำสั่ง shell)
+- **CI รอบแรกหลังแก้ (`e701d98`, run 49120782013):** Windows 2 jobs ไม่ผ่านที่ `test_recorded_corpus` (อีก 4 jobs ผ่าน) สาเหตุอยู่ที่ test ของผมเอง: fixture จับบน macOS แต่ `guard.decide` ตรวจ path ซ้ำด้วย `os.path.realpath` ซึ่งบน Windows เปลี่ยน `/x` เป็น path บน drive และเพิ่ม warning หนึ่งรายการ (จำลองบน macOS ได้: ต่าง 26 กรณี ผลอนุญาต/ปฏิเสธไม่ต่างเลย) แก้โดยจับและเทียบด้วย `realpath` แบบ identity ทั้งสองฝั่ง การตรวจ symlink มี test ของ guard อยู่แล้ว ไม่แก้โค้ด production
 - **CI:** `dd66802` (ก่อนการแก้) ผ่านครบ 6 jobs; ผล CI ของ commit การแก้รอบนี้ดูที่ check ของ PR #38 (เอกสารนี้เขียนก่อน push)
 - **ที่ยังไม่ได้ตรวจ (ห้ามอ่านเป็นผ่าน):** รีวิวอิสระรอบ 2 ของ implementation; การเทียบกับ guard ของ PLAN-016 (ยังไม่ merge); พฤติกรรม host เมื่อ hook หมดเวลา (ยังไม่ทราบ ตาม threat model S6-03); trace summary ของ PLAN-018 (ไม่มี event ที่ผูก `PLAN-018` ใน store จึง `export` ไม่ได้); Linux/Windows ในเครื่อง (อาศัย CI)

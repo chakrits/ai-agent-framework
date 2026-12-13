@@ -1,0 +1,153 @@
+{
+ "_meta": {
+  "captured_from": "0861d9ef8ddddff83ee672e93a8fa1dfc56bdf33",
+  "method": "ran the baseline scripts/sdlc_hook.py pretooluse for every row of hook_cases() in tests/test_hook_warnings.py; repository paths replaced by <REPO>"
+ },
+ "cases": {
+  "antigravity/allow": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"allow\"}\n"
+  },
+  "antigravity/allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"allow\"}\n"
+  },
+  "antigravity/broken_allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"allow\"}\n"
+  },
+  "antigravity/broken_deny": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"deny\", \"reason\": \"BLOCKED: Force push is prohibited by repository guardrails.\"}\n"
+  },
+  "antigravity/deny": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"deny\", \"reason\": \"BLOCKED: Force push is prohibited by repository guardrails.\"}\n"
+  },
+  "antigravity/deny_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"deny\", \"reason\": \"BLOCKED: main cannot modify protected governance/contract path: scripts/sdlc_guard/guard.py\"}\n"
+  },
+  "antigravity/internal_error": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"deny\", \"reason\": \"BLOCKED: sdlc guard internal error (fail-closed): ValueError('empty PreToolUse payload')\"}\n"
+  },
+  "antigravity/off_allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"allow\"}\n"
+  },
+  "antigravity/off_deny": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": "{\"decision\": \"deny\", \"reason\": \"BLOCKED: Force push is prohibited by repository guardrails.\"}\n"
+  },
+  "claude/allow": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "claude/allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "claude/broken_allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "claude/broken_deny": {
+   "returncode": 2,
+   "stderr": "BLOCKED: Force push is prohibited by repository guardrails.\n",
+   "stdout": ""
+  },
+  "claude/deny": {
+   "returncode": 2,
+   "stderr": "BLOCKED: Force push is prohibited by repository guardrails.\n",
+   "stdout": ""
+  },
+  "claude/deny_warning": {
+   "returncode": 2,
+   "stderr": "BLOCKED: main cannot modify protected governance/contract path: scripts/sdlc_guard/guard.py\n",
+   "stdout": ""
+  },
+  "claude/internal_error": {
+   "returncode": 2,
+   "stderr": "BLOCKED: sdlc guard internal error (fail-closed): ValueError('empty PreToolUse payload')\n",
+   "stdout": ""
+  },
+  "claude/off_allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "claude/off_deny": {
+   "returncode": 2,
+   "stderr": "BLOCKED: Force push is prohibited by repository guardrails.\n",
+   "stdout": ""
+  },
+  "codex/allow": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "codex/allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "codex/broken_allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "codex/broken_deny": {
+   "returncode": 2,
+   "stderr": "BLOCKED: Force push is prohibited by repository guardrails.\n",
+   "stdout": ""
+  },
+  "codex/deny": {
+   "returncode": 2,
+   "stderr": "BLOCKED: Force push is prohibited by repository guardrails.\n",
+   "stdout": ""
+  },
+  "codex/deny_warning": {
+   "returncode": 2,
+   "stderr": "BLOCKED: main cannot modify protected governance/contract path: scripts/sdlc_guard/guard.py\n",
+   "stdout": ""
+  },
+  "codex/internal_error": {
+   "returncode": 2,
+   "stderr": "BLOCKED: sdlc guard internal error (fail-closed): ValueError('empty PreToolUse payload')\n",
+   "stdout": ""
+  },
+  "codex/off_allow_warning": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  },
+  "codex/off_deny": {
+   "returncode": 2,
+   "stderr": "BLOCKED: Force push is prohibited by repository guardrails.\n",
+   "stdout": ""
+  },
+  "codex/patch_deny_warning": {
+   "returncode": 2,
+   "stderr": "BLOCKED: main cannot modify protected governance/contract path: scripts/sdlc_guard/guard.py\n",
+   "stdout": ""
+  },
+  "codex/patch_two_targets": {
+   "returncode": 0,
+   "stderr": "",
+   "stdout": ""
+  }
+ }
+}

@@ -24,6 +24,8 @@ python3 scripts/sdlc_trace.py summary --work-item INT-001      # สรุปจ
 python3 scripts/sdlc_trace.py export --work-item INT-001 --out work/INT-001/trace-summary.md
 ```
 
+`summary` / `export` นับ warning ของการเขียนนอก route (PLAN-018 I1) เป็นตัวเลข 4 ตัว: `warning_items` (จำนวนรายการ symlink เพิ่มอีกหนึ่งรายการต่อ path), `allowed_calls_with_warning`, `denied_calls_with_warning` และ `events_with_warning_data` (ตัวหาร) event ที่บันทึกก่อน I1 ไม่มีข้อมูลนี้ จะแสดง `n/a (no warning data)` ไม่ใช่ศูนย์ trace เก็บ `decision.warnings` ไม่เกิน 20 รายการต่อการตัดสิน พร้อม `warnings_total` ที่เป็นจำนวนจริง ข้อความ warning ไม่อยู่ในรายงาน `summary`/`export` แต่อยู่ใน event ดิบที่ `show --json` พิมพ์ และ agent อ่านไฟล์ใน `.sdlc/traces/` ได้เอง `export` นับเฉพาะ event ที่ผูก work item จึงนับขาดสำหรับการเขียนที่ยังไม่มี route
+
 Windows: ใช้ `py -3 scripts\sdlc_trace.py ...` · `export` ตัด path ของ repo/home ออก (`<repo>`, `~`) แต่ควรอ่านก่อน commit และ **อย่า commit ไฟล์ trace ดิบ**
 
 ## 3. Event ที่บันทึก

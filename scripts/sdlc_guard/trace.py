@@ -31,9 +31,8 @@ OPERATIONS = (
 LEVELS = trace_config.LEVELS
 REQUIRED_FIELDS = ("v", "ts", "level", "framework_version", "platform", "os", "session_id", "event", "operation")
 LIMITS = {"info": 2048, "debug": 65536}
-_PRE_CUT_SLACK = 4096
+_PRE_CUT_SLACK = 4096  # redact a bit more than we keep so a secret straddling the cut cannot leak partially
 MAX_RECORDED_WARNINGS = 20  # entries kept per decision; warnings_total keeps the exact number (PLAN-018 I1)
-_WARNING_PRE_CUT = 1000  # characters per warning before redaction (the redaction patterns are quadratic on long runs)  # redact a bit more than we keep so a secret straddling the cut cannot leak partially
 
 _OPERATION_BY_EVENT = {
     "SessionStart": "session", "SessionEnd": "session",
@@ -289,9 +288,8 @@ def build_event(
         }
         if "warnings" in decision:  # PLAN-018 I1: [] means "checked, none"; events from before I1 lack the key
             raw = [w if isinstance(w, str) else str(w) for w in decision.get("warnings") or []]
-            event["decision"]["warnings"] = [
-                _prep(w[:_WARNING_PRE_CUT], 500, env)[0] for w in raw[:MAX_RECORDED_WARNINGS]
-            ]
+            # Same preparation as reasons: a shorter cut before redaction would keep fragments of a secret.
+            event["decision"]["warnings"] = [_prep(w, 500, env)[0] for w in raw[:MAX_RECORDED_WARNINGS]]
             event["decision"]["warnings_total"] = len(raw)
     return event
 

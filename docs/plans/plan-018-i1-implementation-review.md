@@ -2,14 +2,14 @@
 review_id: REV-018
 pr_ref: https://github.com/chakrits/ai-agent-framework/pull/38
 spec_ref: SPEC-018
-verdict: changes_requested
+verdict: approved_for_human_gate
 ---
 
 # Code & Security Review Report: PLAN-018 packet I1 (record and count unrouted-write warnings)
 
 Reviewed 2026-12-06 13:03:20 +07 (Asia/Bangkok) by the independent code reviewer (did not author the change). Head `dd6680288d5fa09bc16e32cba3e8586882cf4c38`, baseline `0861d9ef8ddddff83ee672e93a8fa1dfc56bdf33` (equal to `origin/main`). `SPEC-018` is the frontmatter placeholder for the approved plan [plan-018-enforced-governance-telemetry-personas.md](plan-018-enforced-governance-telemetry-personas.md) revision 3 (packet I1, criteria C1-C4) with the Gate 2 conditions G2-1..G2-3 in [plan-018-review-response.md](plan-018-review-response.md) section 7. No work item exists for this route, so this file is the Framework-tier review record.
 
-> **Superseded:** this paragraph and the sections up to "Round 2" describe `dd66802`. The current verdict and counts are in [Round 2](#round-2) (`changes_requested`, head `469ebf4`).
+> **Superseded:** this paragraph and the sections up to "Round 2" describe `dd66802`. The current verdict is in [R2-1 verification](#r2-1-verification) (`approved_for_human_gate`, head `db8beed`).
 
 **Result in one paragraph.** The implementation is small, correct and does what it claims: 0 Blocker. Across my own 491,400-decision guard corpus and 78 adapter fixtures run on baseline and head, I found no change to any decision, exit code, stdout or stderr. The verdict is `changes_requested` for two Majors that are evidence and test-oracle gaps, not code defects: (M-1) the binding Gate 2 condition G2-1 was not met as written, and (M-2) the C2 byte-identity criterion is not enforced by the tests for the deny and internal-error rows (three behaviour-changing mutants pass all 16 tests). Both are closed in substance by this review's independent runs, but the in-repo oracle and the Gate 3 packet still need to be fixed or explicitly waived by the Human.
 
@@ -241,6 +241,38 @@ The six suite-wide survivors are coverage gaps in the repository's tests for unc
 Not verified: host behaviour when a hook times out; Windows and Python 3.10 by my own run (CI only); the security report held outside the repository; the Human decisions D-A..D-D.
 
 **Next step for the Human:** under W6, decide how I1 proceeds. My recommendation: authorise one narrow fix for R2-1 (a few lines in `trace.py` plus the straddle and two-entry tests), verified by re-running those probes, instead of a further open review round; and record the D-A..D-D decision.
+
+## R2-1 verification
+
+Verified 2026-12-13 22:00:35 +07 (Asia/Bangkok), head `db8beedc25f9ffbb96e81d953bc45c57159a5ee6`, baseline `0861d9e` (= `origin/main`). Narrow check requested by the maintainer outside the two-round budget, under the one-time W6 exception recorded in the response, section 10. Scope: R2-1, its test, and defects introduced by `471965c` and `db8beed`. This section supersedes the Round 2 verdict.
+
+**R2-1: closed. Verdict for `db8beed`: `approved_for_human_gate`. Blocker 0, Major 0.**
+
+| Check | Observed |
+| :--- | :--- |
+| Code change | `trace.py`: the 1,000-character pre-cut is removed; each kept warning goes through `_prep(w, 500, env)`, the same call as reasons. No change to `guard.py`, `redact.py`, `sdlc_hook.py` or the fixtures. |
+| Probes through `build_event` (token, URL password, environment secret) | Recorded on `469ebf4`, not recorded on `db8beed`; `warnings` equals `reasons` in all three, as on `dd66802`. |
+| Position sweep | 495 token positions (around 400-1,100 and 4,540-4,640 characters, with 1 to 22 redactable segments ahead): `warnings == reasons` in all, no leak in either. |
+| Probes through the hook | Token and environment secret: gone from the whole event. URL password: still recorded, see the correction below. |
+| Mutants against the tests | Killed: redact only the first entry, no redaction, pre-cut at 500, 1,000 or 2,000, limit 400, cap removed. Survived: pre-cut at 3,200 (the test's furthest secret starts at 3,000); **environment redaction dropped for warnings only** (R3-1); slack of the shared `_prep` removed or lowered to 200 (affects reasons equally, so outside this fix). |
+| Worst-case recording time (20 kept entries, 3,000 given, best of 3) | `build_event` 0.05 s on `469ebf4`, 1.03 s on `db8beed` (long unbroken runs); patterns with dots 0.26-0.53 s. Through the hook: 20 targets of 5,000 characters 1.07 s (0.16 s before), 300 of 4,000 characters 0.97 s (0.21 s), 3,000 short targets 0.30 s and 5,458 B (unchanged). This agrees with "about 1 second" and is well under the 30 s hook timeout. |
+| Tests and validators | new file `Ran 25` OK; full suite `Ran 381` OK (skipped=4); governance, digest, adapter parity, contracts, context budget, `git diff --check`, evals 10/10 pass; fuzz 0 and 0 |
+| CI | run `49123942365` on `db8beed`: success, 6/6 jobs, each `Ran 381 tests` |
+
+**Correction to Round 2.** I wrote that all three probes were reproduced through `build_event` and the hook and that `dd66802` redacted all three. That holds through `build_event`. Through the hook, a URL password inside a path is recorded on `dd66802`, `469ebf4` and `db8beed` alike, even for a short path: path normalisation turns `https://` into `https:/`, which the URL pattern does not match. So the URL case was not caused by the pre-cut. It is the normalise-before-redact gap already listed as open (SEC-I1-02, response section 10, digest and PR body), it applies to `reasons` too, and `input.file_path` is redacted. The token and environment-secret regression was real and is fixed.
+
+**Documentation against observation.** The statements about the fix, the worst case of about 1 second, the remaining gaps and the W6 exception match what I see. The Human decisions quoted in response section 10 close R2-5 as a record; I cannot verify the chat text from the repository.
+
+**New Minors from these two commits**
+
+| ID | Location | Finding | Action |
+| :--- | :--- | :--- | :--- |
+| R3-1 | `tests/test_hook_warnings.py:257-270` | The new test runs with `env={}`, so dropping environment-secret redaction for warnings passes all 25 tests. | Pass a synthetic secret variable in `env` and place it in one entry. |
+| R3-2 | digest line 43; digest section 5 and PR body timing line | The heading of section 5 contains a literal `\n` followed by the whole round-2 bullet, so the heading and bullet render as one line. The "300 long names 11.54 s to 0.21 s" figure is labelled as measured before the fix, but the current value here is about 1 s. | Replace `\n` with a line break; update or drop the old timing. |
+
+**Open Minors carried:** R2-3, R2-4 (the pre-cut item is now covered), m-5, m-7, R3-1, R3-2. R2-2 is closed (comment restored; no pre-cut size in the marker) and R2-5 is closed. None blocks Gate 3.
+
+Not verified: host behaviour on hook timeout; Windows and Python 3.10 by my own run (CI only); the security report held outside the repository.
 
 ## Gate 3 Human Sign-Off
 - **Reviewer:** `[Human Maintainer / Tech Lead]`

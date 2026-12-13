@@ -275,6 +275,13 @@ Verified 2026-12-13 22:00:35 +07 (Asia/Bangkok), head `db8beedc25f9ffbb96e81d953
 Not verified: host behaviour on hook timeout; Windows and Python 3.10 by my own run (CI only); the security report held outside the repository.
 
 ## Gate 3 Human Sign-Off
-- **Reviewer:** `[Human Maintainer / Tech Lead]`
-- **Decision:** `Pending` (`Approved` / `Changes Requested`)
-- **Timestamp:** `YYYY-MM-DD`
+- **Reviewer:** Human Maintainer (`Boss`)
+- **Decision:** `Approved` (scope: PLAN-018 packet I1 only)
+- **Timestamp:** `2026-12-13 22:07:13 +07`
+- **Recorded by:** the agent session, from the Maintainer's chat message "Approved บันทึกเลย". The time above is the time of recording.
+- **Revision:** code as reviewed at `db8beed`; later commits on the branch change documents only.
+- **Accepted with this approval** (listed to the Maintainer before the decision):
+  - a URL password inside a normalised path is still recorded in the local trace, in `reasons` and `warnings`;
+  - worst-case warning recording takes about 1 second;
+  - the open Minor and Low findings (R2-3, R2-4, R3-1, m-5, m-7, SEC-I1-02 to SEC-I1-06);
+  - no trace summary for PLAN-018, because the local trace store has no event bound to it.

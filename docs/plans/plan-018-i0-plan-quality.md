@@ -3,7 +3,8 @@ plan_id: PLAN-018
 packet: I0
 work_type: framework_change
 risk_tier: high
-status: gate_3_approved
+status: merged
+merge_commit: c0142e9dce610f98ddd7e432e7abb1f0fdf5805e
 baseline: 6fea2ae512445907d9221bf87c35067da0004b95
 release: v0.7.0
 decision_ref: Human Gate 2 approval (2026-12-13, D1, D2, D3 + PLAN-016 and PLAN-017 legacy exceptions)
@@ -13,9 +14,9 @@ decision_ref: Human Gate 2 approval (2026-12-13, D1, D2, D3 + PLAN-016 and PLAN-
 
 [Parent and W1–W7](plan-018-enforced-governance-telemetry-personas.md#L44) · [Review RCA](plan-018-review-response.md#L139) · [CA-1](plan-013-postmortem.md#L104)
 
-## Human decision requested
+## Human decision and merge record
 
-I1 landed in PR #38. Its approval does not extend to I0. Approve only the structural check below, conditional on an independent reviewer and a maintainer for protected changes. Record the decision reference before implementation. (Approved by Human on 2026-12-13: D1, D2, D3 including explicit exceptions for `docs/plans/plan-016-guard-high-followup.md` and `docs/plans/plan-017-int-001-a1-alignment.md`.)
+Human Gate 2 covered D1–D3 including the exact PLAN-016 and PLAN-017 exceptions. [Gate 3](plan-018-i0-review.md#6-human-gate-3) followed the ALT2 review. [I0 closeout](plan-018-enforced-governance-telemetry-personas.md#i0-closeout) records both merged PRs. The original design baseline remains v0.7.0.
 
 - D1. Add a dedicated framework template. Preserve the INT plan format and its validators.
 - D2. Enforce on new plan paths and packets at rollout. Freeze the reviewed list of existing paths in the validator. Include the two in-flight drafts only by explicit consent (`docs/plans/plan-016-guard-high-followup.md` and `docs/plans/plan-017-int-001-a1-alignment.md`). No number-wide exemptions. Default without an exception is validation.

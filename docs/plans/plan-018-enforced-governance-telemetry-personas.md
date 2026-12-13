@@ -2,7 +2,7 @@
 plan_id: PLAN-018
 work_type: framework_change
 risk_tier: high
-status: i1_merged
+status: i1_i0_merged
 revision: 3
 gate2_i1: "approved 2026-12-06 12:06:24 +07 by the Human maintainer in chat; reviewed blob d112f4aa520ca29bcab86a65178a12e9ab5caf42; conditions G2-1..G2-3 in plan-018-review-response.md section 7"
 baseline: 0861d9ef8ddddff83ee672e93a8fa1dfc56bdf33
@@ -59,7 +59,7 @@ From the [response](plan-018-review-response.md) §4 and §6. A packet that lack
 | :--- | :--- | :--- | :--- |
 | **I1** | Record unrouted-write warnings in the trace and count them in the trace summary; no adapter output changes | **Merged** (PR #38, `3efb9a0`, 2026-12-13); see Closeout | none |
 | I1b | Deliver a fixed warning text (no paths, no file names) to the model on hosts proven by a planted-marker probe; record-only for unknown hosts and versions; permission flow checked before and after | Not proposed | I1 data; host probe; recipient payload table |
-| [I0](plan-018-i0-plan-quality.md) | W1–W4 framework template, both matrices and validator for PLAN-013 CA-1 | Gate 3 approved | I1 reviewed and merged |
+| [I0](plan-018-i0-plan-quality.md) | W1–W4 framework template, both matrices and validator for PLAN-013 CA-1 | Merged (#41, #42) | I1 reviewed and merged |
 | I2a | Stable `rule_id` for every deny reason | Not proposed | Rebase on PLAN-016's first merged guard increment |
 | I2b | Work attribution under GC-02: a bound session must pass the checkout and tool-pair checks before any route value is used; conflicts are recorded as unknown; branch names only as a separate hint never used in export | Not proposed | I2a; fixtures for conflicting route, binding and worktree |
 | I3a | Stage-aware work-item validation in CI | Not proposed | Stage-to-artifact table derived from the route stages |
@@ -209,4 +209,10 @@ The next review is the second review of I1 and the last within budget. If it fin
 
 **Process lessons for I0:** mutation check per criterion with recorded results; resource bound table for every per-call data path; a test that compares any shortcut of a protective step with the original path; golden outputs captured from the baseline and independent of the host; a Gate 2 condition to evidence table in the digest.
 
-**Next:** [Packet I0](plan-018-i0-plan-quality.md) received [Human Gate 3 approval](plan-018-i0-review.md#6-human-gate-3) with [verification trace](../handoff/plan-018-i0-trace.md). See the I0 packet for its own Gate 2 decision.
+## I0 closeout
+
+[Packet I0](plan-018-i0-plan-quality.md) received [Human Gate 3 approval](plan-018-i0-review.md#6-human-gate-3) with [verification trace](../handoff/plan-018-i0-trace.md). See the I0 packet for its own Gate 2 decision.
+
+[PR #41](https://github.com/chakrits/ai-agent-framework/pull/41) landed the plan and templates at `246814c`. [PR #42](https://github.com/chakrits/ai-agent-framework/pull/42) merged the validator and tests at `c0142e9` on 2026-12-13 23:17:10 +07 (Asia/Bangkok). The merge tree matches reviewed head `85cd152`. All six [post-merge CI jobs](https://github.com/chakrits/ai-agent-framework/actions/runs/49133048808) passed on `c0142e9`. See the [change digest](../handoff/plan-018-i0-digest.md) for local evidence.
+
+The validator checks structure. Reviewers still verify mutation results, resource assumptions and the Gate 2 evidence mapping. I1 follow-ups remain open. I2a depends on the first merged PLAN-016 guard increment. No additional packet is approved here.

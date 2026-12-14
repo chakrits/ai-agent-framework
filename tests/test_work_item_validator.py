@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -375,6 +376,602 @@ class TestChangeDigestRequirement(unittest.TestCase):
         )
         self.assertEqual(errs, [])
 
+
+class TestA2ValidatorAlignment(unittest.TestCase):
+    """Dual-CLI regression suite for PLAN-017 Revision 3 (C1-C6 and INT-002 compatibility)."""
+
+    @staticmethod
+    def _run_cli(script_name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ, SDLC_TRACE_LEVEL="off")
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts" / script_name), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+
+    def _run_dual_cli(self, bundle: Path) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
+        report_res = self._run_cli(
+            "validate-contracts.py",
+            ["--tasks", str(bundle / "tasks.json"), "--test-report", str(bundle / "test-report.md")],
+        )
+        work_res = self._run_cli("validate_work_item.py", [str(bundle)])
+        return report_res, work_res
+
+    @staticmethod
+    def _copy_pilot(tmp: str, pilot: str = "INT-001") -> Path:
+        bundle = Path(tmp) / pilot
+        shutil.copytree(ROOT / "work" / pilot, bundle)
+        return bundle
+
+    @staticmethod
+    def _replace_or_append_s12_row(report_text: str, new_row: str, *, append: bool) -> tuple[str, int]:
+        """Locate the unique Covered URD-001 / FS-001 row and replace or append below it."""
+        lines = report_text.splitlines()
+        target_idx = next(
+            i for i, ln in enumerate(lines)
+            if "`URD-001`" in ln and "`FS-001`" in ln and "| Covered |" in ln
+        )
+        if append:
+            lines.insert(target_idx + 1, new_row)
+            target_line_no = target_idx + 2  # 1-based line number of appended row
+        else:
+            lines[target_idx] = new_row
+            target_line_no = target_idx + 1  # 1-based line number of replaced row
+        return "\n".join(lines) + "\n", target_line_no
+
+    def test_positive_controls_both_pilots_four_digit_and_mixed_case_covered(self) -> None:
+        for pilot in ("INT-001", "INT-002"):
+            with self.subTest(pilot=pilot):
+                bundle = ROOT / "work" / pilot
+                report_res = self._run_cli(
+                    "validate-contracts.py",
+                    ["--tasks", str(bundle / "tasks.json"), "--test-report", str(bundle / "test-report.md")],
+                )
+                work_res = self._run_cli(
+                    "validate_work_item.py",
+                    [str(bundle), "--require-review", "--require-digest"],
+                )
+                self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                self.assertEqual(work_res.returncode, 0, work_res.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            intent_path = bundle / "intent.md"
+            intent_path.write_text(
+                intent_path.read_text(encoding="utf-8").replace(
+                    "\n\n## Business Rules & Constraints",
+                    "\n| `URD-1000` | 4-digit ID | Passes validation | Low |\n\n## Business Rules & Constraints",
+                ),
+                encoding="utf-8",
+            )
+            spec_path = bundle / "spec.md"
+            spec_path.write_text(
+                spec_path.read_text(encoding="utf-8").replace(
+                    "\n\n## Gate 2 Approval",
+                    "\n| `URD-1000` | `FS-1000` | `CLI-001` | Covered |\n\n## Gate 2 Approval",
+                ),
+                encoding="utf-8",
+            )
+            tasks_path = bundle / "tasks.json"
+            tasks_data = json.loads(tasks_path.read_text(encoding="utf-8"))
+            tasks_data["tasks"].append(
+                {
+                    "task_id": "TASK-1000",
+                    "title": "Validate 4-digit IDs",
+                    "fs_refs": ["FS-1000"],
+                    "test_refs": ["TC-HC-1000"],
+                    "status": "completed",
+                    "passes": True,
+                    "verification_cmd": "echo ok",
+                    "evidence": "ok",
+                }
+            )
+            tasks_path.write_text(json.dumps(tasks_data), encoding="utf-8")
+            report_path = bundle / "test-report.md"
+            report_text = report_path.read_text(encoding="utf-8")
+            report_text = report_text.replace(
+                "\n\n## Section 6:",
+                "\n| `TC-HC-1000` | Four-digit TC | Check | Ready | Run | Valid | Exit 0 | Low |\n\n## Section 6:",
+                1,
+            ).replace(
+                "\n\n## Section 13:",
+                "\n| `URD-1000` | `FS-1000` | `CLI-001` | `TC-HC-1000` |   cOvErEd   |\n\n## Section 13:",
+                1,
+            )
+            report_path.write_text(report_text, encoding="utf-8")
+
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 0, work_res.stderr)
+
+    def test_c1_sec_m1_status_normalization_across_both_clis(self) -> None:
+        # 1. Partial profile difference (with defined ref and with empty test cell, including mixed case/whitespace)
+        for status_cell in ("Partial", "  pArTiAl  "):
+            for tc_cell in ("`TC-HC-001`", ""):
+                with self.subTest(kind="partial", status_cell=status_cell, tc_cell=tc_cell), tempfile.TemporaryDirectory() as tmp:
+                    bundle = self._copy_pilot(tmp)
+                    report_path = bundle / "test-report.md"
+                    row = f"| `URD-001` | `FS-001` | `CLI-001` | {tc_cell} | {status_cell} |"
+                    updated, row_line = self._replace_or_append_s12_row(report_path.read_text(encoding="utf-8"), row, append=False)
+                    report_path.write_text(updated, encoding="utf-8")
+                    report_res, work_res = self._run_dual_cli(bundle)
+                    self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                    self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+                    self.assertIn(f"test-report.md:{row_line}", work_res.stderr)
+                    self.assertIn("Partial", work_res.stderr)
+
+        # 2. Gap variants (mixed-validity: valid URD-002 row remains present)
+        for raw_row_status, expect_spaced in (
+            (" Gap ", True),
+            (" GAP ", True),
+            (" gap ", True),
+            ("  gap  ", True),
+            ("Gap", False),
+        ):
+            with self.subTest(kind="gap", status=repr(raw_row_status), spaced=expect_spaced), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                report_path = bundle / "test-report.md"
+                if expect_spaced:
+                    row = f"| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001` | {raw_row_status.strip()} |" if raw_row_status == raw_row_status.strip() else f"| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001` |{raw_row_status}|"
+                else:
+                    row = "|`URD-001`|`FS-001`|`CLI-001`|`TC-HC-001`|Gap|"
+                updated, row_line = self._replace_or_append_s12_row(report_path.read_text(encoding="utf-8"), row, append=True)
+                report_path.write_text(updated, encoding="utf-8")
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+                for res in (report_res, work_res):
+                    self.assertIn(f"test-report.md:{row_line}", res.stderr)
+                    self.assertIn("Gap", res.stderr)
+
+        # 3. Unknown and empty status cells (both CLIs exit 1 and must NOT echo raw unknown token)
+        for status_cell in ("TBD", "UNKNOWN_STATUS_MARKER", "", "   "):
+            with self.subTest(kind="unknown_empty", status=repr(status_cell)), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                report_path = bundle / "test-report.md"
+                row = f"| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001` | {status_cell} |"
+                updated, row_line = self._replace_or_append_s12_row(report_path.read_text(encoding="utf-8"), row, append=True)
+                report_path.write_text(updated, encoding="utf-8")
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+                for res in (report_res, work_res):
+                    self.assertIn(f"test-report.md:{row_line}", res.stderr)
+                    self.assertNotIn("UNKNOWN_STATUS_MARKER", res.stdout)
+                    self.assertNotIn("UNKNOWN_STATUS_MARKER", res.stderr)
+
+    def test_c2_sec_m2_hidden_definitions_are_rejected_for_covered_and_partial(self) -> None:
+        hidden_snippets = (
+            (
+                "html_comment_block",
+                "<!--\n| Test Case ID | Test Case Name | Description |\n| :--- | :--- | :--- |\n"
+                "| `TC-HC-997` | Hidden block | Not visible |\n-->\n",
+            ),
+            (
+                "html_comment_inline",
+                "| <!-- `TC-HC-997` --> | Hidden inline | Not visible | Ready | Run | Data | Exit 0 | High |\n",
+            ),
+            (
+                "fenced_backtick",
+                "```markdown\n| Test Case ID | Test Case Name |\n| :--- | :--- |\n| `TC-HC-997` | Fenced |\n```\n",
+            ),
+            (
+                "fenced_tilde",
+                "~~~markdown\n| Test Case ID | Test Case Name |\n| :--- | :--- |\n| `TC-HC-997` | Tilde fenced |\n~~~\n",
+            ),
+        )
+        for status in ("Covered", "Partial"):
+            for kind, snippet in hidden_snippets:
+                with self.subTest(status=status, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                    bundle = self._copy_pilot(tmp)
+                    tasks_path = bundle / "tasks.json"
+                    tasks_data = json.loads(tasks_path.read_text(encoding="utf-8"))
+                    tasks_data["tasks"][0]["test_refs"].append("TC-HC-997")
+                    tasks_path.write_text(json.dumps(tasks_data), encoding="utf-8")
+
+                    report_path = bundle / "test-report.md"
+                    text = report_path.read_text(encoding="utf-8")
+                    text = text.replace(
+                        "| `TC-HC-001` | Valid Complete Work Item | Verify `INT-001` directory passes all checks | All 5 artifacts exist with matching IDs | 1. Run `python3 scripts/validate_work_item.py <dir> --require-review` | `INT-001` valid bundle | Exit code `0` and stdout `Work item validation PASSED` | High |",
+                        "| `TC-HC-001` | Valid Complete Work Item | Verify `INT-001` directory passes all checks | All 5 artifacts exist with matching IDs | 1. Run `python3 scripts/validate_work_item.py <dir> --require-review` | `INT-001` valid bundle | Exit code `0` and stdout `Work item validation PASSED` | High |\n"
+                        + snippet.rstrip("\n"),
+                        1,
+                    )
+                    row = f"| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001`, `TC-HC-997` | {status} |"
+                    updated, row_line = self._replace_or_append_s12_row(text, row, append=False)
+                    report_path.write_text(updated, encoding="utf-8")
+
+                    report_res, work_res = self._run_dual_cli(bundle)
+                    self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+                    self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+                    for res in (report_res, work_res):
+                        self.assertIn(f"test-report.md:{row_line}", res.stderr)
+                        self.assertIn("undefined test case ID: TC-HC-997", res.stderr)
+
+        # Positive control: moving definition into visible Section 6 table gives Covered=(0,0) and Partial=(0,1)
+        for status, expected_work in (("Covered", 0), ("Partial", 1)):
+            with self.subTest(control_status=status), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                tasks_path = bundle / "tasks.json"
+                tasks_data = json.loads(tasks_path.read_text(encoding="utf-8"))
+                tasks_data["tasks"][0]["test_refs"].append("TC-HC-997")
+                tasks_path.write_text(json.dumps(tasks_data), encoding="utf-8")
+
+                report_path = bundle / "test-report.md"
+                text = report_path.read_text(encoding="utf-8").replace(
+                    "\n\n## Section 6:",
+                    "\n| `TC-HC-997` | Visible control | Visible check | Ready | Run | Valid | Exit 0 | High |\n\n## Section 6:",
+                    1,
+                )
+                row = f"| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001`, `TC-HC-997` | {status} |"
+                updated, _ = self._replace_or_append_s12_row(text, row, append=False)
+                report_path.write_text(updated, encoding="utf-8")
+
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                self.assertEqual(work_res.returncode, expected_work, work_res.stdout + work_res.stderr)
+
+    def test_c3_sec_m3_intent_declarations_and_int_002_bullets(self) -> None:
+        # Empty URD cell and 2-digit URD-01 alongside valid URD-001/URD-002
+        for bad_row in (
+            "| | Missing URD cell | Should fail | High |",
+            "| `URD-01` | Two-digit URD | Should fail | High |",
+        ):
+            with self.subTest(bad_row=bad_row), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                intent_path = bundle / "intent.md"
+                lines = intent_path.read_text(encoding="utf-8").splitlines()
+                insert_idx = next(i for i, ln in enumerate(lines) if "`URD-002`" in ln) + 1
+                lines.insert(insert_idx, bad_row)
+                bad_line_no = insert_idx + 1  # 1-based
+                intent_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+                self.assertIn(f"intent.md:{bad_line_no}", work_res.stderr)
+
+        # Valid URD-003 missing from spec.md mapping
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            intent_path = bundle / "intent.md"
+            intent_path.write_text(
+                intent_path.read_text(encoding="utf-8").replace(
+                    "\n\n## Business Rules & Constraints",
+                    "\n| `URD-003` | Unmapped URD | Fails mapping | High |\n\n## Business Rules & Constraints",
+                ),
+                encoding="utf-8",
+            )
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            self.assertIn("URD-003", work_res.stderr)
+
+        # INT-002 bullet compatibility + rejecting malformed bullet alongside valid bullets
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp, pilot="INT-002")
+            intent_path = bundle / "intent.md"
+            lines = intent_path.read_text(encoding="utf-8").splitlines()
+            lines.append("- **URD-01** malformed two-digit bullet")
+            bad_line_no = len(lines)
+            intent_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            self.assertIn(f"intent.md:{bad_line_no}", work_res.stderr)
+
+    def test_c5_c6_diagnostic_privacy_and_mixed_validity_matrix(self) -> None:
+        # 1. Valid unchanged control -> (0, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 0, work_res.stdout + work_res.stderr)
+
+        # 2-7. Replacement and append modes for short row, missing FS, and missing URD with column-3 privacy marker
+        cases = (
+            ("short_replace", "| `URD-001` | `FS-001` |", False, ("5", "columns"), False),
+            ("short_append", "| `URD-001` | `FS-001` |", True, ("5", "columns"), False),
+            ("missing_fs_replace", "| `URD-001` | | `CLI-001` | `TC-HC-001` | Covered |", False, ("column 2", "FS"), False),
+            ("missing_fs_append", "| `URD-001` | | `CLI-001` | `TC-HC-001` | Covered |", True, ("column 2", "FS"), False),
+            (
+                "missing_urd_replace",
+                "| | `FS-001` | HANDOFF_CANARY | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001` | Covered |",
+                False,
+                ("column 1", "URD"),
+                True,
+            ),
+            (
+                "missing_urd_append",
+                "| | `FS-001` | HANDOFF_CANARY | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001` | Covered |",
+                True,
+                ("column 1", "URD"),
+                True,
+            ),
+        )
+        for name, bad_row, append_mode, required_tokens, check_canary in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                report_path = bundle / "test-report.md"
+                updated, target_line = self._replace_or_append_s12_row(
+                    report_path.read_text(encoding="utf-8"), bad_row, append=append_mode
+                )
+                report_path.write_text(updated, encoding="utf-8")
+                if check_canary:
+                    self.assertIn("HANDOFF_CANARY", report_path.read_text(encoding="utf-8"))
+
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 1, f"{name} report: {report_res.stdout + report_res.stderr}")
+                self.assertEqual(work_res.returncode, 1, f"{name} work: {work_res.stdout + work_res.stderr}")
+                for cli_name, res in (("report", report_res), ("work-item", work_res)):
+                    self.assertIn(f"test-report.md:{target_line}", res.stderr, f"{name} {cli_name}: {res.stderr}")
+                    for tok in required_tokens:
+                        self.assertIn(tok, res.stderr, f"{name} {cli_name} missing {tok!r}: {res.stderr}")
+                    if check_canary:
+                        self.assertNotIn("HANDOFF_CANARY", res.stdout, f"{name} {cli_name} leaked to stdout")
+                        self.assertNotIn("HANDOFF_CANARY", res.stderr, f"{name} {cli_name} leaked to stderr")
+
+    def test_adversarial_parser_bypasses_from_security_audit(self) -> None:
+        # PLAN017-SEC-M1: HTML comment token in fence info string must not suppress post-fence Gap rows
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            report_path = bundle / "test-report.md"
+            text = report_path.read_text(encoding="utf-8").replace(
+                "\n\n## Section 13:",
+                "\n```markdown <!--\n```\n| `URD-003` | `FS-003` | `CLI-001` | `TC-HC-001` | Gap |\n-->\n\n## Section 13:",
+                1,
+            )
+            report_path.write_text(text, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+
+        # PLAN017-SEC-M2: Duplicate Section 12 heading must fail both CLIs
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            report_path = bundle / "test-report.md"
+            text = report_path.read_text(encoding="utf-8")
+            valid_s12 = (
+                "## Section 12: Traceability Matrix\n"
+                "| Requirement ID | FS Reference | SCR Reference | Test Case IDs | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- |\n"
+                "| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001` | Covered |\n"
+                "| `URD-002` | `FS-002` | `CLI-001` | `TC-HC-001`, `TC-NEG-002`, `TC-NEG-003`, `TC-BVA-002` | Covered |\n\n"
+            )
+            tampered = text.replace("## Section 12: Traceability Matrix\n", valid_s12 + "## Section 12: Traceability Matrix\n", 1)
+            # Corrupt the last URD-002 row in the duplicate second Section 12
+            head, tail = tampered.rsplit("| Covered |", 1)
+            tampered = head + "| Gap |" + tail
+            report_path.write_text(tampered, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            for res in (report_res, work_res):
+                self.assertIn("Duplicate", res.stderr)
+
+        # PLAN017-SEC-m1: Sparse/short separator-like rows in Section 12 must not silently pass
+        for bad_sep in ("| --- | | | | |", "| :--- |"):
+            with self.subTest(bad_sep=bad_sep), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                report_path = bundle / "test-report.md"
+                updated, _ = self._replace_or_append_s12_row(report_path.read_text(encoding="utf-8"), bad_sep, append=True)
+                report_path.write_text(updated, encoding="utf-8")
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+
+        # PLAN017-SEC-m2: Non-Section H2 heading must reset definition column state
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            tasks_path = bundle / "tasks.json"
+            tasks_data = json.loads(tasks_path.read_text(encoding="utf-8"))
+            tasks_data["tasks"][0]["test_refs"].append("TC-HC-996")
+            tasks_path.write_text(json.dumps(tasks_data), encoding="utf-8")
+            report_path = bundle / "test-report.md"
+            text = report_path.read_text(encoding="utf-8").replace(
+                "\n\n## Section 7:",
+                "\n\n## Appendix\n| Test Case ID | Notes |\n| :--- | :--- |\n| `TC-HC-996` | Custom heading |\n\n## Section 7:",
+                1,
+            )
+            row = "| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001`, `TC-HC-996` | Covered |"
+            updated, _ = self._replace_or_append_s12_row(text, row, append=False)
+            report_path.write_text(updated, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            for res in (report_res, work_res):
+                self.assertIn("undefined test case ID: TC-HC-996", res.stderr)
+
+    def test_b01_intent_visible_urd_after_html_comment(self) -> None:
+        # Positive control: HTML comment between URD-001 and URD-002 keeps URD-002 visible and valid
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            intent_path = bundle / "intent.md"
+            text = intent_path.read_text(encoding="utf-8").replace(
+                "| `URD-002` |",
+                "<!-- reviewer note -->\n| `URD-002` |",
+                1,
+            )
+            intent_path.write_text(text, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 0, work_res.stderr)
+
+        # Negative: visible unmapped URD-003 after various comment forms must be detected while hidden URD-999 is ignored
+        comment_cases = (
+            ("single_line", "<!-- hidden `URD-999` -->\n| `URD-003` | Unmapped after single comment | Must fail | High |"),
+            (
+                "multi_line",
+                "<!--\nhidden `URD-999`\n-->\n| `URD-003` | Unmapped after multiline comment | Must fail | High |",
+            ),
+            (
+                "close_same_line",
+                "<!-- hidden `URD-999`\n--> | `URD-003` | Unmapped on close line | Must fail | High |",
+            ),
+            ("html5_empty_comment", "<!-->\n| `URD-003` | Unmapped after empty comment | Must fail | High |"),
+            ("html5_triple_dash_comment", "<!--->\n| `URD-003` | Unmapped after triple dash comment | Must fail | High |"),
+        )
+        for kind, snippet in comment_cases:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                intent_path = bundle / "intent.md"
+                text = intent_path.read_text(encoding="utf-8").replace(
+                    "\n\n## Business Rules & Constraints",
+                    f"\n{snippet}\n\n## Business Rules & Constraints",
+                    1,
+                )
+                intent_path.write_text(text, encoding="utf-8")
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, f"{kind}: {work_res.stdout + work_res.stderr}")
+                self.assertIn("URD-003", work_res.stderr, f"{kind}: {work_res.stderr}")
+                self.assertNotIn("URD-999", work_res.stderr, f"{kind}: {work_res.stderr}")
+
+        # Negative malformed cell right after HTML comment -> rejected with exact line number
+        for bad_row in (
+            "| `URD-01` | Two-digit after comment | Must fail | High |",
+            "| | Empty after comment | Must fail | High |",
+        ):
+            with self.subTest(bad_row=bad_row), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp)
+                intent_path = bundle / "intent.md"
+                lines = intent_path.read_text(encoding="utf-8").splitlines()
+                insert_idx = next(i for i, ln in enumerate(lines) if "`URD-002`" in ln) + 1
+                lines.insert(insert_idx, "<!-- note -->")
+                lines.insert(insert_idx + 1, bad_row)
+                bad_line_no = insert_idx + 2  # 1-based line of bad_row
+                intent_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+                self.assertIn(f"intent.md:{bad_line_no}", work_res.stderr)
+
+        # INT-002 bullet compatibility + unmapped bullet after HTML5/multiline comment+fence edge
+        for kind, prefix in (
+            ("int002_empty_comment", "<!-->"),
+            ("int002_triple_dash", "<!--->"),
+            ("int002_close_then_backticks", "<!-- hidden `URD-999`\n--> ```not-a-fence```"),
+        ):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                bundle = self._copy_pilot(tmp, pilot="INT-002")
+                intent_path = bundle / "intent.md"
+                text = intent_path.read_text(encoding="utf-8")
+                intent_path.write_text(f"{text.rstrip()}\n{prefix}\n- **URD-003** unmapped bullet\n", encoding="utf-8")
+                report_res, work_res = self._run_dual_cli(bundle)
+                self.assertEqual(report_res.returncode, 0, report_res.stderr)
+                self.assertEqual(work_res.returncode, 1, f"{kind}: {work_res.stdout + work_res.stderr}")
+                self.assertIn("URD-003", work_res.stderr)
+                self.assertNotIn("URD-999", work_res.stderr)
+
+    def test_m01_header_recognition_by_table_state_and_position(self) -> None:
+        # Section 12 mid-table spoofed headers & separators in both replace and append modes
+        spoof_rows = (
+            ("short_header_spoof", "| Requirement ID | FS Reference |"),
+            ("gap_in_header_spoof", "| Requirement ID | FS Reference | SCR Reference | Test Case IDs | Gap |"),
+            ("full_header_spoof", "| Requirement ID | FS Reference | SCR Reference | Test Case IDs | Status |"),
+            ("mid_table_separator", "| :--- | :--- | :--- | :--- | :--- |"),
+        )
+        for name, spoof_row in spoof_rows:
+            for append_mode in (False, True):
+                with self.subTest(case=name, append=append_mode), tempfile.TemporaryDirectory() as tmp:
+                    bundle = self._copy_pilot(tmp)
+                    report_path = bundle / "test-report.md"
+                    updated, target_line = self._replace_or_append_s12_row(
+                        report_path.read_text(encoding="utf-8"), spoof_row, append=append_mode
+                    )
+                    report_path.write_text(updated, encoding="utf-8")
+                    report_res, work_res = self._run_dual_cli(bundle)
+                    self.assertEqual(report_res.returncode, 1, f"{name} append={append_mode}: {report_res.stdout + report_res.stderr}")
+                    self.assertEqual(work_res.returncode, 1, f"{name} append={append_mode}: {work_res.stdout + work_res.stderr}")
+                    for res in (report_res, work_res):
+                        self.assertIn(f"test-report.md:{target_line}", res.stderr)
+
+        # Definition table mid-table header hijack in Section 5 must NOT shift column index
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            tasks_path = bundle / "tasks.json"
+            tasks_data = json.loads(tasks_path.read_text(encoding="utf-8"))
+            tasks_data["tasks"][0]["test_refs"].append("TC-HC-994")
+            tasks_path.write_text(json.dumps(tasks_data), encoding="utf-8")
+
+            report_path = bundle / "test-report.md"
+            text = report_path.read_text(encoding="utf-8").replace(
+                "\n\n## Section 6:",
+                "\n| `TC-HC-995` | First col | Test Case ID | Ready | Run | Data | Exit 0 | High |"
+                "\n| Ignored | Not a def | `TC-HC-994` | Ready | Run | Data | Exit 0 | High |\n\n## Section 6:",
+                1,
+            )
+            row = "| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001`, `TC-HC-994` | Covered |"
+            updated, _ = self._replace_or_append_s12_row(text, row, append=False)
+            report_path.write_text(updated, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            for res in (report_res, work_res):
+                self.assertIn("undefined test case ID: TC-HC-994", res.stderr)
+
+        # Non-first-column header in Section 5 (non-definition table) must NOT define TC IDs
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            tasks_path = bundle / "tasks.json"
+            tasks_data = json.loads(tasks_path.read_text(encoding="utf-8"))
+            tasks_data["tasks"][0]["test_refs"].append("TC-HC-993")
+            tasks_path.write_text(json.dumps(tasks_data), encoding="utf-8")
+
+            report_path = bundle / "test-report.md"
+            text = report_path.read_text(encoding="utf-8").replace(
+                "## Section 5: Happy Case Test Scenarios (Detailed Level)\n",
+                "## Section 5: Happy Case Test Scenarios (Detailed Level)\n"
+                "| Notes | Test Case ID |\n| :--- | :--- |\n| note | `TC-HC-993` |\n\n",
+                1,
+            )
+            row = "| `URD-001` | `FS-001` | `CLI-001` | `TC-HC-001`, `TC-NEG-001`, `TC-BVA-001`, `TC-EP-001`, `TC-HC-993` | Covered |"
+            updated, _ = self._replace_or_append_s12_row(text, row, append=False)
+            report_path.write_text(updated, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 1, report_res.stdout + report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            for res in (report_res, work_res):
+                self.assertIn("undefined test case ID: TC-HC-993", res.stderr)
+
+        # Non-requirements table in intent.md with "URD ID" in a data row must NOT false-trigger,
+        # while a mid-table header inside active Requirements table must fail at exact line
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = self._copy_pilot(tmp)
+            intent_path = bundle / "intent.md"
+            text = intent_path.read_text(encoding="utf-8").replace(
+                "| **Stakeholders** | PO, BA, SA, Dev, QA, Maintainer |",
+                "| **Stakeholders** | PO, BA, SA, Dev, QA, Maintainer |\n| URD ID | metadata note only |",
+                1,
+            )
+            intent_path.write_text(text, encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 0, work_res.stderr)
+
+            lines = text.splitlines()
+            insert_idx = next(i for i, ln in enumerate(lines) if "`URD-002`" in ln) + 1
+            lines.insert(insert_idx, "| URD ID | Requirement Summary | Measurable Acceptance Criteria | Priority |")
+            bad_line_no = insert_idx + 1
+            intent_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            report_res, work_res = self._run_dual_cli(bundle)
+            self.assertEqual(report_res.returncode, 0, report_res.stderr)
+            self.assertEqual(work_res.returncode, 1, work_res.stdout + work_res.stderr)
+            self.assertIn(f"intent.md:{bad_line_no}", work_res.stderr)
+
+        # Empty Requirements table (header + separator, 0 rows) must NOT fall back to scraping URD-xxx from prose
+        empty_tbl_intent = (
+            "## Problem Statement & Objective\n"
+            "- Mentions URD-999 in prose only.\n\n"
+            "## Requirements & Acceptance Criteria\n"
+            "| URD ID | Requirement Summary | Measurable Acceptance Criteria | Priority |\n"
+            "| :--- | :--- | :--- | :--- |\n"
+        )
+        errs = validate_work_item.check_intent_to_spec(empty_tbl_intent, "## Requirement-to-Spec Mapping\n| URD ID | Function ID |\n| :--- | :--- |\n| `URD-999` | `FS-001` |\n")
+        self.assertTrue(any("does not define any URD-xxx" in e for e in errs), errs)
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,47 +30,286 @@ import re
 from pathlib import Path
 from typing import Any
 
-from qa_report import TEST_CASE_ID_RE, defined_test_case_ids, table_cells
+from qa_report import (
+    FS_FULL_RE,
+    FS_RE,
+    URD_FULL_RE,
+    URD_RE,
+    defined_test_case_ids,
+    is_separator_like,
+    is_separator_row,
+    parse_id_cell,
+    parse_traceability_matrix as _parse_s12,
+    scan_markdown_lines,
+    table_cells,
+    visible_id_text,
+    visibility_errors,
+)
 
-URD_RE = re.compile(r"\bURD-[0-9]{3,}\b")
-FS_RE = re.compile(r"\bFS-[0-9]{3,}\b")
+_INTENT_TABLE_HEADERS = {"urd id", "requirement id", "requirement", "urd"}
+_SPEC_MAPPING_COL2_HEADERS = {"function id", "function", "fs reference", "fs id", "fs"}
+_INTENT_BULLET_URD_RE = re.compile(r"^\s*[-*+]\s+(?:\*\*|`)?(URD-[^\s`*:,;()]*)", re.IGNORECASE)
+_INTENT_BULLET_NEXT_URD_RE = re.compile(r"(?:\s*(?:\*\*|`))?\s*,\s*(?:\*\*|`)?(URD-[^\s`*:,;()]*)", re.IGNORECASE)
 
 
 def extract_ids(pattern: re.Pattern[str], text: str) -> set[str]:
     return set(pattern.findall(text))
 
 
+def _is_spec_mapping_header(cells: list[str]) -> bool:
+    if len(cells) < 2:
+        return False
+    col2_norm = cells[1].casefold().strip()
+    if col2_norm.endswith(")"):
+        start = col2_norm.find("(")
+        if start >= 0 and col2_norm.find(")", start) == len(col2_norm) - 1:
+            col2_norm = col2_norm[:start].strip()
+    return cells[0].casefold() in _INTENT_TABLE_HEADERS and col2_norm in _SPEC_MAPPING_COL2_HEADERS
+
+
+def _validate_intent_urd_row(cells: list[str], line_no: int, intent_urds: set[str], errors: list[str]) -> None:
+    if not cells or not cells[0].strip():
+        errors.append(f"intent.md:{line_no}: empty URD declaration cell in requirements table")
+        return
+    ids, ok = parse_id_cell(cells[0], URD_FULL_RE)
+    if not ok:
+        errors.append(
+            f"intent.md:{line_no}: invalid URD declaration in column 1 (expected URD-xxx with 3+ digits)"
+        )
+    else:
+        intent_urds.update(ids)
+
+
 def check_intent_to_spec(intent_text: str, spec_text: str) -> list[str]:
-    """Verify every intent URD has a function in the canonical mapping."""
-    intent_urds = extract_ids(URD_RE, intent_text)
-    if not intent_urds:
-        return ["intent.md does not define any URD-xxx requirements"]
-    mapped_urds = {urd for urd, _ in parse_spec_urd_fs_pairs(spec_text)}
-    missing = sorted(intent_urds - mapped_urds)
-    if missing:
-        return [f"URD-xxx without an FS mapping in spec.md: {', '.join(missing)}"]
-    return []
+    """Verify every visible intent URD (and structured table/bullet declaration) is well-formed and mapped in spec.md."""
+    scanned = scan_markdown_lines(intent_text)
+    errors = visibility_errors(intent_text, "intent.md")
+    intent_urds: set[str] = set()
 
+    in_req_section = False
+    table_state = "outside"  # outside | other_table | expect_sep | active
+    header_cols = 0
+    header_line_no = 0
+    req_table_has_rows = False
 
-def parse_spec_urd_fs_pairs(spec_text: str) -> set[tuple[str, str]]:
-    """Read URD and FS IDs from the first two columns of the canonical table."""
-    mapping = re.search(r"^##[ \t]+Requirement-to-Spec Mapping[ \t]*\r?$", spec_text, re.MULTILINE)
-    if not mapping:
-        return set()
-
-    pairs: set[tuple[str, str]] = set()
-    for raw in spec_text[mapping.end():].lstrip().splitlines():
-        line = raw.strip()
-        if not line.startswith("|"):
-            break
-        cells = line[1:].removesuffix("|").split("|")
-        if len(cells) < 2:
+    for line_no, raw, is_comment_only in scanned:
+        if is_comment_only:
+            if table_state == "expect_sep":
+                errors.append(f"intent.md:{header_line_no}: requirements table missing canonical separator row")
+                table_state = "outside"
+                header_cols = 0
+                header_line_no = 0
             continue
-        urds = extract_ids(URD_RE, cells[0])
-        fss = extract_ids(FS_RE, cells[1])
+
+        stripped = raw.strip()
+        if re.match(r"^##\s+", stripped):
+            if table_state == "expect_sep":
+                errors.append(f"intent.md:{header_line_no}: requirements table missing canonical separator row")
+            elif table_state == "active" and not req_table_has_rows:
+                errors.append(f"intent.md:{header_line_no}: requirements table does not define any URD-xxx requirements")
+            in_req_section = stripped.casefold().startswith("## requirements")
+            table_state = "outside"
+            header_cols = 0
+            header_line_no = 0
+            req_table_has_rows = False
+            continue
+
+        if stripped.startswith("|"):
+            cells = table_cells(stripped)
+            if table_state == "active":
+                req_table_has_rows = True
+                _validate_intent_urd_row(cells, line_no, intent_urds, errors)
+                continue
+            if table_state == "other_table":
+                continue
+            if table_state == "expect_sep":
+                if is_separator_row(cells) and len(cells) == header_cols:
+                    table_state = "active"
+                    req_table_has_rows = False
+                    continue
+                errors.append(f"intent.md:{line_no}: requirements table missing canonical separator row")
+                table_state = "active"
+                req_table_has_rows = False
+                if not is_separator_like(cells):
+                    req_table_has_rows = True
+                    _validate_intent_urd_row(cells, line_no, intent_urds, errors)
+                continue
+
+            if len(cells) >= 2 and cells[0].casefold() in _INTENT_TABLE_HEADERS:
+                table_state = "expect_sep"
+                header_cols = len(cells)
+                header_line_no = line_no
+            elif in_req_section:
+                errors.append(f"intent.md:{line_no}: requirements table missing canonical header row")
+                table_state = "active"
+                header_line_no = line_no
+                req_table_has_rows = False
+                if not is_separator_like(cells):
+                    req_table_has_rows = True
+                    _validate_intent_urd_row(cells, line_no, intent_urds, errors)
+            else:
+                table_state = "other_table"
+            continue
+
+        if table_state == "expect_sep":
+            errors.append(f"intent.md:{header_line_no}: requirements table missing canonical separator row")
+        elif table_state == "active" and not req_table_has_rows:
+            errors.append(f"intent.md:{header_line_no}: requirements table does not define any URD-xxx requirements")
+        table_state = "outside"
+        header_cols = 0
+        header_line_no = 0
+        req_table_has_rows = False
+
+        bullet_match = _INTENT_BULLET_URD_RE.match(raw)
+        if bullet_match:
+            tok = bullet_match.group(1).rstrip(":")
+            if URD_FULL_RE.fullmatch(tok):
+                intent_urds.add(tok)
+            else:
+                errors.append(
+                    f"intent.md:{line_no}: invalid URD declaration in bullet item (expected URD-xxx with 3+ digits)"
+                )
+            cursor = bullet_match.end()
+            while True:
+                next_match = _INTENT_BULLET_NEXT_URD_RE.match(raw, cursor)
+                if not next_match:
+                    break
+                next_tok = next_match.group(1).rstrip(":")
+                if URD_FULL_RE.fullmatch(next_tok):
+                    intent_urds.add(next_tok)
+                else:
+                    errors.append(
+                        f"intent.md:{line_no}: invalid URD declaration in bullet item (expected URD-xxx with 3+ digits)"
+                    )
+                cursor = next_match.end()
+
+    if table_state == "expect_sep":
+        errors.append(f"intent.md:{header_line_no}: requirements table missing canonical separator row")
+    elif table_state == "active" and not req_table_has_rows:
+        errors.append(f"intent.md:{header_line_no}: requirements table does not define any URD-xxx requirements")
+
+    # Monotonic FS-001 invariant: always include every visible URD-xxx across intent.md
+    intent_urds.update(extract_ids(URD_RE, visible_id_text(intent_text)))
+
+    if not intent_urds and not errors:
+        return ["intent.md does not define any URD-xxx requirements"]
+
+    mapped_pairs, spec_errors = parse_spec_urd_fs_mapping(spec_text)
+    errors.extend(spec_errors)
+    if intent_urds:
+        mapped_urds = {urd for urd, _ in mapped_pairs}
+        missing = sorted(intent_urds - mapped_urds)
+        if missing:
+            errors.append(f"URD-xxx without an FS mapping in spec.md: {', '.join(missing)}")
+    return errors
+
+
+def _validate_spec_mapping_row(
+    cells: list[str],
+    line_no: int,
+    pairs: set[tuple[str, str]],
+    errors: list[str],
+) -> None:
+    if len(cells) < 2:
+        errors.append(
+            f"spec.md:{line_no}: Requirement-to-Spec Mapping row has fewer than 2 columns (expected minimum 2 cells)"
+        )
+        return
+    urds, urd_ok = parse_id_cell(cells[0], URD_FULL_RE)
+    fss, fs_ok = parse_id_cell(cells[1], FS_FULL_RE)
+    if not urd_ok or not urds:
+        errors.append(f"spec.md:{line_no}: Requirement-to-Spec Mapping row missing valid URD-xxx in column 1")
+    if not fs_ok or not fss:
+        errors.append(f"spec.md:{line_no}: Requirement-to-Spec Mapping row missing valid FS-xxx in column 2")
+    if urd_ok and fs_ok:
         for u in urds:
             for f in fss:
                 pairs.add((u, f))
+
+
+def parse_spec_urd_fs_mapping(spec_text: str) -> tuple[set[tuple[str, str]], list[str]]:
+    """Read URD/FS pairs and enforce canonical table structure and valid rows in Requirement-to-Spec Mapping."""
+    scanned = scan_markdown_lines(spec_text)
+    in_mapping = False
+    found_mapping = False
+    spec_state = "before_table"  # before_table | expect_sep | active | active_unheaded | after_table
+    header_cols = 0
+    header_line_no = 0
+    pairs: set[tuple[str, str]] = set()
+    errors = visibility_errors(spec_text, "spec.md")
+
+    for line_no, raw, is_comment_only in scanned:
+        line = raw.strip()
+        if re.match(r"^##[ \t]+Requirement-to-Spec Mapping[ \t]*$", line):
+            if in_mapping and spec_state == "expect_sep":
+                errors.append(f"spec.md:{header_line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+            if found_mapping:
+                errors.append(f"spec.md:{line_no}: Duplicate '## Requirement-to-Spec Mapping' heading")
+                in_mapping = False
+            else:
+                in_mapping = True
+                found_mapping = True
+                spec_state = "before_table"
+                header_cols = 0
+                header_line_no = 0
+            continue
+        if not in_mapping:
+            continue
+        if re.match(r"^##\s+", line):
+            if spec_state == "expect_sep":
+                errors.append(f"spec.md:{header_line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+            in_mapping = False
+            continue
+        if is_comment_only:
+            if spec_state == "expect_sep":
+                errors.append(f"spec.md:{header_line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+                spec_state = "active_unheaded"
+            continue
+        if not line:
+            if spec_state == "expect_sep":
+                errors.append(f"spec.md:{header_line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+                spec_state = "after_table"
+            elif spec_state in {"active", "active_unheaded"}:
+                spec_state = "after_table"
+            continue
+        if not line.startswith("|"):
+            if spec_state == "expect_sep":
+                errors.append(f"spec.md:{header_line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+                spec_state = "after_table"
+            elif spec_state in {"active", "active_unheaded"}:
+                spec_state = "after_table"
+            continue
+
+        cells = table_cells(line)
+        if spec_state == "before_table":
+            if _is_spec_mapping_header(cells):
+                spec_state = "expect_sep"
+                header_cols = len(cells)
+                header_line_no = line_no
+                continue
+            errors.append(f"spec.md:{line_no}: Requirement-to-Spec Mapping missing canonical header row")
+            spec_state = "active_unheaded"
+        elif spec_state == "expect_sep":
+            if is_separator_row(cells) and len(cells) == header_cols:
+                spec_state = "active"
+                continue
+            errors.append(f"spec.md:{line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+            spec_state = "active_unheaded"
+            if is_separator_like(cells):
+                continue
+        elif spec_state == "after_table":
+            errors.append(f"spec.md:{line_no}: Requirement-to-Spec Mapping unexpected table row after mapping table")
+
+        _validate_spec_mapping_row(cells, line_no, pairs, errors)
+
+    if in_mapping and spec_state == "expect_sep":
+        errors.append(f"spec.md:{header_line_no}: Requirement-to-Spec Mapping missing canonical separator row")
+    return pairs, errors
+
+
+def parse_spec_urd_fs_pairs(spec_text: str) -> set[tuple[str, str]]:
+    """Read URD and FS IDs from the first two columns of the canonical mapping table."""
+    pairs, _ = parse_spec_urd_fs_mapping(spec_text)
     return pairs
 
 
@@ -79,54 +318,22 @@ def parse_traceability_matrix(
     defined_ids: set[str],
 ) -> tuple[dict[str, set[str]], set[tuple[str, str]], list[str]]:
     """Parse Section 12 Traceability Matrix mapping FS-xxx -> TC-xxx, (URD, FS) pairs, and Covered status."""
-    idx = report_text.find("## Section 12: Traceability Matrix")
-    if idx == -1:
-        return {}, set(), ["test-report.md missing '## Section 12: Traceability Matrix'"]
-    next_idx = report_text.find("## Section 13:", idx)
-    block = report_text[idx : next_idx if next_idx != -1 else len(report_text)]
-
-    fs_to_tcs: dict[str, set[str]] = {}
-    urd_fs_pairs: set[tuple[str, str]] = set()
-    errors: list[str] = []
-    for raw in block.splitlines():
-        line = raw.strip()
-        if not line.startswith("|") or line.startswith("| Requirement") or line.startswith("| :---"):
-            continue
-        cells = table_cells(line)
-        if len(cells) < 5:
-            continue
-        urd_ids = extract_ids(URD_RE, cells[0])
-        fs_ids = extract_ids(FS_RE, cells[1])
-        tc_ids = extract_ids(TEST_CASE_ID_RE, cells[3])
-        status = cells[4].lower()
-        if not urd_ids:
-            errors.append(f"Traceability Matrix row missing URD-xxx in column 1: {line}")
-        if status != "covered":
-            errors.append(f"Traceability Matrix row not Covered ({cells[0]} / {cells[1]}): {cells[4]}")
-        elif not tc_ids:
-            errors.append(f"Covered Traceability Matrix row ({cells[0]} / {cells[1]}) requires a test case ID")
-        for tc in sorted(tc_ids - defined_ids):
-            errors.append(f"Traceability Matrix row ({cells[0]} / {cells[1]}) references undefined test case ID: {tc}")
-        for u in urd_ids:
-            for f in fs_ids:
-                urd_fs_pairs.add((u, f))
-        for fs_id in fs_ids:
-            fs_to_tcs.setdefault(fs_id, set()).update(tc_ids)
-
-    if not fs_to_tcs:
-        errors.append("Section 12 Traceability Matrix contains no FS-xxx mappings")
+    fs_to_tcs, urd_fs_pairs, errors, _ = _parse_s12(report_text, defined_ids, allow_partial=False)
+    if not any("missing '## Section 12: Traceability Matrix'" in err for err in errors) and not fs_to_tcs:
+        errors.append("test-report.md: Section 12 Traceability Matrix contains no FS-xxx mappings")
     return fs_to_tcs, urd_fs_pairs, errors
 
 
 def check_spec_downstream(spec_text: str, tasks_data: dict[str, Any], report_text: str) -> list[str]:
     """Verify full URD <-> FS -> TC -> TASK traceability across spec.md, test-report.md, and tasks.json."""
-    spec_fs = extract_ids(FS_RE, spec_text)
+    spec_fs = extract_ids(FS_RE, visible_id_text(spec_text))
     if not spec_fs:
         return ["spec.md does not define any FS-xxx functions"]
 
-    spec_pairs = parse_spec_urd_fs_pairs(spec_text)
+    spec_pairs, spec_mapping_errors = parse_spec_urd_fs_mapping(spec_text)
     all_report_tcs = defined_test_case_ids(report_text)
     fs_to_tcs, report_pairs, errors = parse_traceability_matrix(report_text, all_report_tcs)
+    errors.extend(spec_mapping_errors)
 
     if not spec_pairs:
         errors.append("spec.md Requirement-to-Spec Mapping contains no URD/FS pairs")
@@ -273,7 +480,7 @@ def validate_work_item_dir(
     errors.extend(check_spec_downstream(spec_text, tasks_data, report_text))
     if require_digest:
         errors.extend(check_change_digest((work_dir / DIGEST_FILE).read_text(encoding="utf-8")))
-    return errors
+    return list(dict.fromkeys(errors))
 
 
 def main(argv: list[str] | None = None) -> int:

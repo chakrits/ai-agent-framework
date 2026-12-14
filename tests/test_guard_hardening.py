@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from sdlc_guard import commands, guard, paths, trace_config, trace_hooks  # noqa: E402
+from sdlc_guard import commands, guard, paths, redact, trace_config, trace_hooks  # noqa: E402
 
 POLICY = guard.load_policy()
 DEV = "dev-coding-agent"
@@ -1050,6 +1050,73 @@ class TestAnalysisBudgets(unittest.TestCase):
             with self.subTest(start=command[:20], length=len(command)):
                 decision = decide(command)
                 self.assertTrue(decision.allowed, decision.reason)
+
+
+
+class TestLinearRedaction(unittest.TestCase):
+    """PLAN-016 A5: redaction does work proportional to its input and replaces exactly what it did before."""
+
+    # The two patterns that were replaced, verbatim, as the behaviour oracle.
+    OLD_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+    OLD_URL = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^\s:/@'\"]+:)([^\s@/'\"]+)(@)")
+
+    def _old(self, text: str, env: dict) -> str:
+        out = redact._PRIVATE_KEY_BLOCK.sub("[REDACTED:private_key]", text)
+        for name, pattern in redact.TOKEN_PATTERNS:
+            out = (self.OLD_JWT if name == "jwt" else pattern).sub(f"[REDACTED:{name}]", out)
+        out = redact._BEARER.sub(r"\1[REDACTED:bearer]", out)
+        out = self.OLD_URL.sub(r"\1[REDACTED:url_password]\3", out)
+        out = redact._KEY_VALUE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}[REDACTED:{m.group(1).lower()}]" if "[REDACTED" not in m.group(3) else m.group(0),
+            out,
+        )
+        for name, value in env.items():
+            if value and len(value) >= 8 and redact._SECRET_ENV_NAME.search(name):
+                out = out.replace(value, f"[REDACTED:env:{name}]")
+        return out
+
+    def _compare(self, atoms: tuple, seed: int, longest: int) -> int:
+        rng, changed = random.Random(seed), 0
+        for _ in range(20_000):
+            text = "".join(rng.choice(atoms) for _ in range(rng.randint(0, longest)))
+            expected = self._old(text, {})
+            changed += expected != text
+            actual = redact.redact(text, {})
+            self.assertEqual(actual, expected, repr(text))
+            self.assertEqual(redact.redact(actual, {}), actual, repr(text))
+        return changed
+
+    def test_url_credentials_are_replaced_as_before(self) -> None:
+        atoms = ("http", "a", "1", "+", ".", "-", "://", "://", ":", ":", "@", "@", "/", " ", "'", '"', "user", "pw",
+                 "\u017f", "\u212a", "é", "?", "#", "http://", "http://", "user:", "pw@", "://u:", "p@", "http://u:", "http://u:", "pw@", "p@", "x://y:z@")
+        self.assertGreater(self._compare(atoms, 2601, 12), 500)
+
+    def test_web_tokens_are_replaced_as_before(self) -> None:
+        atoms = ("eyJ", "eyJaaaaaaaaaa", "aaaaaaaaaa", "bbbbbbbbbbbb", "b", ".", ".eyJ", ".eyJbbbbbbbbbbbb", ".cccccccccc", "-", "_", " ", "é", "x", "=")
+        self.assertGreater(self._compare(atoms, 2602, 14), 200)
+        token = "eyJ" + "a" * 12 + ".eyJ" + "b" * 12 + "." + "c" * 12
+        for text in (token, "x-" + token, "é" + token, token + " " + token, "eyJshort-" + token):
+            self.assertEqual(redact.redact(text, {}), self._old(text, {}), text)
+            self.assertEqual("jwt" in redact.find_secrets(text), bool(self.OLD_JWT.search(text)), text)
+
+    def test_redaction_work_grows_in_proportion_to_the_input(self) -> None:
+        cases = {
+            "scheme run": lambda n: "a" * n,
+            "scheme-like words": lambda n: "token" + "a." * (n // 2),
+            "token starts": lambda n: "eyJ" + "-eyJ" * (n // 4),
+            "many urls": lambda n: "a://b:c " * (n // 8),
+        }
+        for name, make in cases.items():
+            with self.subTest(case=name):
+                timings = []
+                for size in (8_000, 64_000):
+                    text, best = make(size), float("inf")
+                    for _ in range(3):
+                        start = time.perf_counter()
+                        redact.redact(text, {})
+                        best = min(best, time.perf_counter() - start)
+                    timings.append(best)
+                self.assertLess(timings[1], max(timings[0], 0.005) * 24, f"{name}: {timings}")
 
 
 if __name__ == "__main__":

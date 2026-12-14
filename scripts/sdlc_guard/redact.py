@@ -18,7 +18,9 @@ TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("openai_key", re.compile(r"\bsk-(?!ant-)[A-Za-z0-9_-]{20,}")),
     ("slack_token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    # One attempt per run of token characters: from every "eyJ" inside a run, the retries take quadratic time. The
+    # earliest "eyJ" has the longest first part, so it matches whenever a later one would. ``keep`` is put back.
+    ("jwt", re.compile(r"(?<![A-Za-z0-9_-])(?P<keep>(?:(?!\beyJ)[A-Za-z0-9_-])*)\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 )
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|\Z)", re.DOTALL
@@ -30,7 +32,10 @@ _KEY_VALUE = re.compile(
     r"(\s*[:=]\s*)(\"[^\"]+\"|'[^']+'|[^\s,;&]+)"
 )
 _BEARER = re.compile(r"(?i)(authorization\s*:\s*(?:bearer|basic|token)\s+)[^\s'\"]+")
-_URL_CREDENTIALS = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^\s:/@'\"]+:)([^\s@/'\"]+)(@)")
+# Anchored on "://": a pattern that starts at the scheme retries from every letter of a long word.
+_URL_CREDENTIALS = re.compile(r"(://[^\s:/@'\"]+:)([^\s@/'\"]+)(@)")
+_SCHEME_CHAR = re.compile(r"(?i)[a-z0-9+.-]")
+_SCHEME_LETTER = re.compile(r"(?i)[a-z]")
 _SECRET_ENV_NAME = re.compile(r"(?i)(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential|auth)")
 _MIN_ENV_SECRET_LEN = 8
 
@@ -43,15 +48,26 @@ def find_secrets(text: str) -> list[str]:
     return found
 
 
+def _url_password(match: re.Match[str]) -> str:
+    """Redact only after a scheme: the characters before "://" must include a letter."""
+    text, at = match.string, match.start()
+    while at and _SCHEME_CHAR.match(text, at - 1):
+        at -= 1
+        if _SCHEME_LETTER.match(text, at):
+            return f"{match.group(1)}[REDACTED:url_password]{match.group(3)}"
+    return match.group(0)
+
+
 def redact(text: str, env: Mapping[str, str] | None = None) -> str:
     """Replace secrets with ``[REDACTED:<kind>]`` markers. Idempotent."""
     if not text:
         return text
     out = _PRIVATE_KEY_BLOCK.sub("[REDACTED:private_key]", text)
     for name, rx in TOKEN_PATTERNS:
-        out = rx.sub(f"[REDACTED:{name}]", out)
+        keep = r"\g<keep>" if "keep" in rx.groupindex else ""
+        out = rx.sub(f"{keep}[REDACTED:{name}]", out)
     out = _BEARER.sub(r"\1[REDACTED:bearer]", out)
-    out = _URL_CREDENTIALS.sub(r"\1[REDACTED:url_password]\3", out)
+    out = _URL_CREDENTIALS.sub(_url_password, out)
     out = _KEY_VALUE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED:{m.group(1).lower()}]" if "[REDACTED" not in m.group(3) else m.group(0), out)
     if env:
         for name, value in env.items():

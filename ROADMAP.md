@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-05 (PLAN-012 closeout)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-14 (PLAN-017 closeout)
 
 ## สถานะที่ใช้
 
@@ -144,6 +144,14 @@
 - [x] [I0](docs/plans/plan-018-i0-plan-quality.md) เพิ่มเทมเพลตและตรวจโครงสร้าง W1–W4 สำหรับแผน Framework ที่เข้าเกณฑ์ ผู้ตรวจอิสระยังต้องตรวจผล mutation และหลักฐาน Gate 2 ([#41](https://github.com/chakrits/ai-agent-framework/pull/41), [#42](https://github.com/chakrits/ai-agent-framework/pull/42))
 - [ ] packet ที่เหลือ (I1b ถึง I9) และ decision record DR-1 ถึง DR-6 ยังไม่ได้เสนอ
 - [ ] ข้อที่ยังเปิดของ I1: test gap (R2-3, R2-4, R3-1) และ redaction ของ URL password ใน trace (ดู Closeout)
+
+### Validator Alignment (PLAN-017) — ✅ Verified
+
+> [แผนและ closeout](docs/plans/plan-017-int-001-a1-alignment.md) · [ผลรีวิว](docs/plans/plan-017-review.md) · [PR #45](https://github.com/chakrits/ai-agent-framework/pull/45), [#47](https://github.com/chakrits/ai-agent-framework/pull/47)–[#50](https://github.com/chakrits/ai-agent-framework/pull/50) · release [`v0.8.1`](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.8.1)
+
+- [x] ตัวตรวจ report contract และ work item ใช้ตัวอ่าน Markdown เดียวกัน หลักฐานกำกวมต้องไม่ผ่าน (A2 และ Addendum 1) CI 6/6 ผ่านบน PR ทั้งห้า
+- [ ] `INT-001` ยังคง `blocked_security` จนกว่าจะจัดการข้อค้างของรอบ 8 และตรวจอิสระรอบ 9
+- [ ] ข้อที่เลื่อนออกไป: ความหมายคอลัมน์ Section 8 (`m-03`), input JSON/task ผิดรูป (`m-05`)
 
 ### P6: Runtime Registry & Work Records — 🟡 Implemented in part
 - [x] Pilot registry `registry/runtimes.json` และ Runtime Verifier สำหรับ checkout แยกใน `runtimes/<app>/` ตรวจหลักฐานจริงกับ INT-002 แล้ว [PLAN-012 closeout](docs/plans/plan-012-runtime-pilot-and-project-pack-binding.md#8-closeout) · [PR #33](https://github.com/chakrits/ai-agent-framework/pull/33)

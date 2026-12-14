@@ -6,7 +6,7 @@ spec_ref: SPEC-001
 finding_ref: M-04
 work_type: framework_change
 risk_tier: high
-status: gate_2_approved
+status: merged
 approval_ref: "Human chat 2026-12-14 PLAN-017 Gate 2 revision 3"
 reviewed_plan_sha256: 72110bc4806b4431ab5de5bbda47d3d8c1bc5762b7507c315dd32897994c0913
 revision: 3
@@ -189,3 +189,23 @@ Monotonicity: Prior denials and existing profile distinctions remain intact. Che
 Shortcut: Compare candidate results against the frozen full validation of both CLI profiles and verify only approved changes in the regression matrix. Keep an independent missing-row counterexample.
 
 Record reviewer-owned fixtures, observed mutations and A2 rule-to-test references in the Change Digest. Use the approval reference above for the validator correction and A2 subset.
+
+## Closeout
+
+Recorded 2026-12-14 17:36:49 +07. `status: merged` replaces the Gate 2 status above; the approval records and their hashes refer to the text as approved.
+
+**Delivered.** Both validator CLIs share one Markdown reader and apply the A2 rules and [Addendum 1](plan-017-gate-2-visibility-addendum.md) (W1–W4). [PR #45](https://github.com/chakrits/ai-agent-framework/pull/45), [#47](https://github.com/chakrits/ai-agent-framework/pull/47), [#48](https://github.com/chakrits/ai-agent-framework/pull/48) and [#49](https://github.com/chakrits/ai-agent-framework/pull/49) landed code and tests; [#50](https://github.com/chakrits/ai-agent-framework/pull/50) landed the records at `463216b`. Released in [v0.8.1](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.8.1). SHA binding (`m-02`) is in the [handoff](../handoff/plan-017-handoff.md).
+
+**Round 8 findings addressed here:** M-04, SEC-M1, SEC-M2, SEC-M3, SEC-M5. The [INT-001 verdict](../../work/INT-001/REVIEW.md) stays `blocked_security` until an independent Round 9 review.
+
+**Still open** (none is scheduled by this closeout)
+
+| Item | Summary | Where it goes |
+| :--- | :--- | :--- |
+| INT-001 | SEC-B1 (re-check against the PLAN-011 fix), SEC-M4, M-02, M-03 and the open minors | a separate change, then Round 9 |
+| Deferred A1.4 scope | Section 8 `Test Case IDs` semantics (`m-03`) and malformed JSON or task shapes (`m-05`) | follow-up with regression tests |
+| Markdown subset | The reader is not a CommonMark parser. Ambiguous evidence is rejected, so some valid Markdown may need reformatting | W1 is the contract |
+| Growth test | One test in `test_work_item_validator.py` uses a timing ratio; it missed four injected slowdowns in Round 7. `test_visibility_contract.py` holds the work-count checks | test follow-up |
+| Traces | The worktree traces are kept only on the maintainer's machine | none |
+
+**Process lessons.** Seven numbered review rounds, then the Addendum 1 review. Patching one Markdown shape at a time kept leaving neighbours open until Addendum 1 set one rule: ambiguity must not pass. A differential test must compare against the release, not the previous candidate, which already had the defect. Containers and inline HTML need their own fixtures; random text built without them found nothing.

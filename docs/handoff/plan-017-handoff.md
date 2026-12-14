@@ -130,8 +130,10 @@ SDLC_TRACE_LEVEL=off python3 -B evals/run_evals.py --mode contract
 | [2/5 · #47](https://github.com/chakrits/ai-agent-framework/pull/47) | `bd96c90` | `4cd1b9c` | success |
 | [3/5 · #48](https://github.com/chakrits/ai-agent-framework/pull/48) | `bb0de27` | `2723467` | success |
 | [4/5 · #49](https://github.com/chakrits/ai-agent-framework/pull/49) | `44de30c` | `9933488` | success · CI บน PR head ผ่าน 6/6 |
+| [5/5 · #50](https://github.com/chakrits/ai-agent-framework/pull/50) | `d619c33` | `463216b` | success · CI บน PR head ผ่าน 6/6 |
 
 - **Candidate ที่ผูกกับ `m-02`:** `993348836f3d23b0a66f27b0956b7499f0dc8367` (รวม PR 1–4) SHA-256 ของ scripts, ชุดทดสอบ และ oracle ใน [SPEC-001 A2.5](../../work/INT-001/spec.md) ตรงกับ clean checkout ของ commit นี้ (ยกเว้น trace ซึ่งอยู่ใน PR 5)
 - บน commit เดียวกัน (macOS, Python 3.14.10): 412 tests OK (`skipped=4`), contract evals, `INT-001`/`INT-002`, report contract, defaults, adapters และ `doctor --strict` ผ่าน
 - ตรวจซ้ำ 2026-12-14 บน `2723467`: ตัวอย่างหลุดของ Round 7 ที่สร้างซ้ำ 27 กรณีถูกปฏิเสธใน profile ที่ baseline ปฏิเสธ พร้อม control ของทั้งสอง pilot (ตรวจโดยผู้พัฒนา ไม่ใช่การตรวจอิสระ)
 - `m-02` ของ PLAN-017 ผูก SHA และผล CI บน PR ครบแล้ว · `INT-001` ยังคง `blocked_security`
+- Release [v0.8.1](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.8.1) ([PR #46](https://github.com/chakrits/ai-agent-framework/pull/46), `caca16b`) · [Closeout ของ PLAN-017](../plans/plan-017-int-001-a1-alignment.md#closeout)

@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.8.1](https://github.com/chakrits/ai-agent-framework/compare/v0.8.0...v0.8.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **qa:** validate visible Markdown evidence and matrix boundaries ([cb031b6](https://github.com/chakrits/ai-agent-framework/commit/cb031b67aac04d8fa7cb8897bcb29b2a913d3e1b))
+* **qa:** validate visible Markdown evidence and matrix boundaries (PLAN-017 1/5) ([08a572b](https://github.com/chakrits/ai-agent-framework/commit/08a572b16075c06f238ccf196879889938f596de))
+* **validation:** enforce shared report and work-item visibility rules ([bd96c90](https://github.com/chakrits/ai-agent-framework/commit/bd96c9028dacdc14a6e2df9d0303c7fa410b7d66))
+* **validation:** enforce shared report and work-item visibility rules (PLAN-017 2/5) ([4cd1b9c](https://github.com/chakrits/ai-agent-framework/commit/4cd1b9ca4435d0ba0691eeb390885fcf22c0f5be))
+
 ## [0.8.0](https://github.com/chakrits/ai-agent-framework/compare/v0.7.0...v0.8.0) (2026-12-13)
 
 

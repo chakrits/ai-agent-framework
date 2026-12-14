@@ -6,26 +6,26 @@
     {
       "task_id": "TASK-001",
       "title": "Implement URD-xxx intent-to-spec traceability validation (FS-001)",
-      "description": "Require every URD-xxx from intent.md to have an FS-xxx in the spec Requirement-to-Spec Mapping table.",
+      "description": "Require every URD-xxx declaration in intent.md (table cells and INT-002 bullets, excluding hidden blocks) to be well-formed and mapped to an FS-xxx in the spec Requirement-to-Spec Mapping table.",
       "fs_refs": ["FS-001"],
       "test_refs": ["TC-HC-001", "TC-NEG-001", "TC-BVA-001", "TC-EP-001"],
-      "target_files": ["scripts/validate_work_item.py"],
+      "target_files": ["scripts/qa_report.py", "scripts/validate_work_item.py", "tests/test_work_item_validator.py", "tests/test_visibility_contract.py"],
       "status": "completed",
       "passes": true,
-      "verification_cmd": "python3 -m unittest tests/test_work_item_validator.py -v",
-      "evidence": "2026-11-27, 3f082dc: Ran 25 tests, OK (includes PLAN-007 digest tests); missing canonical mapping returns CLI exit 1. Pilot revision recorded 9 tests."
+      "verification_cmd": "SDLC_TRACE_LEVEL=off python3 -B -m unittest discover -s tests -p 'test_work_item_validator.py' -v",
+      "evidence": "Addendum 1: test_visibility_contract.py 3/3, 67 dual-CLI fixtures; bound to commit 993348836f3d23b0a66f27b0956b7499f0dc8367 (PR #45, #47, #48, #49): 412 tests OK, skipped=4, macOS Python 3.14.10. Historical Round 6: 2026-12-14, PLAN-017 worktree (base 84f8e437, pending_post_commit_sha_binding): Ran 40 tests in test_work_item_validator.py (OK, 0 failed, 0 skipped); test_phase3_harness.py (8/8) + test_import_isolation.py (6/6) + full unittest (409 OK, skipped=4) PASSED; B-01-R additive FS-001 monotonicity, INT-002 bullets, B-01-R2 boundary/escaped-marker checks (150-case Random(20261214) property diff) & m-05 linear scaling (K=250 0.110 ms -> K=1000 0.411 ms -> K=4000 1.499 ms) verified; sha256(validate_work_item.py)=7fc3a9a09e5259feb91dede616903e4b9fa98c033907f2b3e05f13c36be7252f."
     },
     {
       "task_id": "TASK-002",
       "title": "Implement FS-xxx downstream spec-to-tasks-and-qa validation CLI (FS-002)",
-      "description": "Verify each Covered URD/FS row has a defined test case and that each task references test cases defined in the QA report.",
+      "description": "Enforce shared visible canonical test definitions and Section 12 row/status validation across validate-contracts.py and validate_work_item.py with line-numbered safe diagnostics.",
       "fs_refs": ["FS-002"],
       "test_refs": ["TC-HC-001", "TC-NEG-002", "TC-NEG-003", "TC-BVA-002"],
-      "target_files": ["scripts/validate_work_item.py", "tests/test_work_item_validator.py"],
+      "target_files": ["scripts/qa_report.py", "scripts/validate-contracts.py", "scripts/validate_work_item.py", "tests/test_work_item_validator.py", "tests/test_visibility_contract.py"],
       "status": "completed",
       "passes": true,
-      "verification_cmd": "python3 scripts/validate_work_item.py work/INT-001 --require-review && python3 scripts/validate-contracts.py --tasks work/INT-001/tasks.json --test-report work/INT-001/test-report.md",
-      "evidence": "2026-11-27, 3f082dc: Work item validation PASSED (work/INT-001); Contract validation PASSED"
+      "verification_cmd": "python3 -B scripts/validate_work_item.py work/INT-001 --require-review --require-digest && python3 -B scripts/validate_work_item.py work/INT-002 --require-review --require-digest && python3 -B scripts/validate-contracts.py --tasks work/INT-001/tasks.json --test-report work/INT-001/test-report.md && python3 -B scripts/validate-contracts.py --check-defaults",
+      "evidence": "Addendum 1: test_visibility_contract.py 3/3, 67 dual-CLI fixtures; bound to commit 993348836f3d23b0a66f27b0956b7499f0dc8367 (PR #45, #47, #48, #49): 412 tests OK, skipped=4, macOS Python 3.14.10. Historical Round 6: 2026-12-14, PLAN-017 worktree (base 84f8e437, pending_post_commit_sha_binding): Work item validation PASSED (work/INT-001 & work/INT-002); Contract validation PASSED (INT-001, INT-002, --check-defaults); dual-CLI C1-C6/ALT2/B-01-R/R4-SEC-M1/B-01-R2 regression, (round 5, not re-run) 32-case visible differential corpus monotonicity (0 Reject-to-Accept) + 1 SEC-M2 control, and 16/16 (round 5, not re-run) mutation checks KILLED; sha256(qa_report.py)=7e5ab9b17a982a6576a1625f21d4a19de4f386c890ae52c0f5c09542480a91ab."
     }
   ]
 }

@@ -14,7 +14,7 @@ from . import commands, paths, route_state
 
 POLICY_PATH = Path(__file__).with_name("policy.json")
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.MULTILINE)
+_PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
 # PATH_MAX on Linux; no file system here accepts a longer path.
 MAX_PATH_CHARS = 4_096
 
@@ -69,13 +69,25 @@ def _command_text(value: Any) -> str | None:
     return None
 
 
+def _patch_paths(patch: str) -> list[str]:
+    """The file named by each patch header line, without trailing blanks (a blank name stays one character)."""
+    found: list[str] = []
+    for line in patch.split("\n"):
+        for header in _PATCH_HEADERS:
+            if line.startswith(header):
+                name = line[len(header) :]
+                if name:
+                    found.append(name.rstrip() or name[0])
+                break
+    return found
+
+
 def event_paths(event: Event) -> list[str]:
     ti = event.tool_input
     found = [str(ti[k]) for k in ("file_path", "path", "notebook_path") if isinstance(ti.get(k), str) and ti.get(k)]
     if event.tool_name == "apply_patch":
         patch = _command_text(ti.get("command")) or str(ti.get("input") or ti.get("patch") or "")
-        for m in _PATCH_FILE_RE.finditer(patch):
-            found.append(m.group(1) or m.group(2))
+        found.extend(_patch_paths(patch))
     return found
 
 

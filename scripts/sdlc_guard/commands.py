@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import re
+import string
 import shlex
 from dataclasses import dataclass, field
 from typing import Mapping
@@ -45,8 +46,50 @@ _CMD_ASSIGN_RE = re.compile(r"^\s*(?:set|setx)\s+\"?([A-Za-z_][A-Za-z0-9_]*)[=\s
 _POSIX_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
 _POSIX_EXPORTERS = {"export", "declare", "typeset", "readonly", "local"}
 # A shell interpreter anywhere in command position on the heredoc line (start, or after | ; & ( xargs sudo env).
-_SHELL_HEREDOC_RE = re.compile(r"(?:^|[|;&(]|\bxargs|\bsudo|\benv)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?(?:ba|z|da|k)?sh\b")
+_SHELL_NAMES = ("sh", "bash", "zsh", "dash", "ksh")
+_HEREDOC_OWNER_WORDS = ("xargs", "sudo", "env")
+_NAME_START = frozenset(string.ascii_letters + "_")
+_NAME_CHARS = _NAME_START | frozenset(string.digits)
+_LOWERCASE = frozenset(string.ascii_lowercase)
 _HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
+def _is_word(char: str) -> bool:
+    return char == "_" or char.isalnum()
+
+
+def _is_short_flag(token: str, letter: str) -> bool:
+    """A bundle of lower-case short flags that includes ``letter``, such as '-lc'."""
+    return token[:1] == "-" and letter in token[1:] and _LOWERCASE.issuperset(token[1:])
+
+
+def _feeds_shell(line: str) -> bool:
+    """True when a command position in ``line`` runs a shell, so a heredoc on that line is code.
+
+    A command position is the start of the line, after ``| ; & (``, or after the word xargs, sudo or env. From there:
+    optional blanks, any number of NAME=value assignments, an optional directory prefix, then the shell's name.
+    One pass over the line: a pattern that retries from every position takes quadratic time.
+    """
+    size = len(line)
+    ready = name = value = False  # what may start or continue at this character
+    ready_in_word = False  # a command element may have started earlier in this word, so a path may follow
+    for i, char in enumerate(line):
+        anchored = i == 0 or line[i - 1] in "|;&(" or any(
+            line.endswith(word, 0, i) and (i == len(word) or not _is_word(line[i - len(word) - 1]))
+            for word in _HEREDOC_OWNER_WORDS
+        )
+        here = ready or anchored
+        if here or (ready_in_word and line[i - 1] == "/"):
+            for shell in _SHELL_NAMES:
+                end = i + len(shell)
+                if line.startswith(shell, i) and (end == size or not _is_word(line[end])):
+                    return True
+        space = char.isspace()
+        ready_in_word = not space and (ready_in_word or here)
+        ready = space and (here or value)
+        value = (value and not space) or (name and char == "=")
+        name = (here and char in _NAME_START) or (name and char in _NAME_CHARS)
+    return False
 
 
 def _strip_heredocs(command: str) -> str:
@@ -69,7 +112,7 @@ def _strip_heredocs(command: str) -> str:
             terminator = m.group(2)
             strip_tabs = "<<-" in line[m.start() : m.start() + 4]
             # A heredoc fed to a shell interpreter is executable code, so it must still be analysed.
-            keep_body = bool(_SHELL_HEREDOC_RE.search(line))
+            keep_body = _feeds_shell(line)
     return "\n".join(out)
 _PROD_RE = re.compile(r"\bprod(?:uction)?\b", re.IGNORECASE)
 
@@ -332,7 +375,7 @@ def detect_family(tool_name: str, command: str, *, windows_host: bool) -> tuple[
                 break
             family, inner = "cmd", " ".join(rest[idx + 1 :])
         elif head in {"bash", "sh", "zsh", "dash"}:
-            idx = next((i for i, t in enumerate(rest) if re.fullmatch(r"-[a-z]*c[a-z]*", t)), None)
+            idx = next((i for i, t in enumerate(rest) if _is_short_flag(t, "c")), None)
             if idx is None or idx + 1 >= len(rest):
                 break
             family, inner = "posix", rest[idx + 1]
@@ -808,12 +851,12 @@ def dangerous_command_reasons(
                 if name == "push":
                     lease = any(t.startswith("--force-with-lease") or t.startswith("--force-if-includes") for t in low)
                     hard = any(
-                        t == "--force" or re.fullmatch(r"-[a-z]*f[a-z]*", t) or (t.startswith("+") and len(t) > 1)
+                        t == "--force" or _is_short_flag(t, "f") or (t.startswith("+") and len(t) > 1)
                         for t in low
                     )
                     if hard or (lease and not allow_force_with_lease):
                         reasons.append("Force push is prohibited by repository guardrails.")
-                if "--no-verify" in low or (name == "commit" and any(re.fullmatch(r"-[a-z]*n[a-z]*", t) for t in low)):
+                if "--no-verify" in low or (name == "commit" and any(_is_short_flag(t, "n") for t in low)):
                     reasons.append("Bypassing Git hooks (--no-verify) is prohibited.")
                 if name == "config" and "core.hookspath" in low:
                     key_idx = low.index("core.hookspath")

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from sdlc_guard import commands, guard, paths, trace_hooks  # noqa: E402
+from sdlc_guard import commands, guard, paths, trace_config, trace_hooks  # noqa: E402
 
 POLICY = guard.load_policy()
 DEV = "dev-coding-agent"
@@ -699,6 +701,130 @@ class TestHookPayloadLimit(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertIn(text, getattr(result, stream))
+
+
+
+class TestLinearMatching(unittest.TestCase):
+    """PLAN-016 A2: routines on the decision path do work proportional to their input."""
+
+    # The patterns these routines replace. They are the oracle for behaviour, so they are kept verbatim.
+    OLD_SHELL_HEREDOC = re.compile(
+        r"(?:^|[|;&(]|\bxargs|\bsudo|\benv)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?(?:ba|z|da|k)?sh\b"
+    )
+    OLD_PATCH_FILE = re.compile(
+        r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.MULTILINE
+    )
+    OLD_DURATION = re.compile(r"\s*(\d+)\s*([mh]?)\s*")
+
+    @staticmethod
+    def _strings(atoms: tuple, seed: int, count: int = 20_000, longest: int = 12):
+        rng = random.Random(seed)
+        for _ in range(count):
+            yield "".join(rng.choice(atoms) for _ in range(rng.randint(0, longest)))
+
+    def test_shell_heredoc_owner_matches_the_old_pattern(self) -> None:
+        atoms = ("sh", "bash", "zsh", "dash", "ksh", "s", "h", "env", "sudo", "xargs", " ", " ", "\t", " ", "|",
+                 ";", "(", "&", "/", "=", "A", "b_", "1", "-", ".", "é", "x", "<<EOF")
+        hits = 0
+        for line in self._strings(atoms, 1601):
+            expected = bool(self.OLD_SHELL_HEREDOC.search(line))
+            hits += expected
+            self.assertEqual(commands._feeds_shell(line), expected, repr(line))
+        self.assertGreater(hits, 1000)
+
+    def test_patch_header_paths_match_the_old_pattern(self) -> None:
+        atoms = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ", "*** ", "File: ", " ",
+                 "\t", "\n", "\r", " ", "a", "b/c.py", "+", "x")
+        hits = 0
+        for patch in self._strings(atoms, 1602, longest=14):
+            expected = [m.group(1) or m.group(2) for m in self.OLD_PATCH_FILE.finditer(patch)]
+            hits += bool(expected)
+            event = guard.Event("apply_patch", {"command": patch}, None, None)
+            self.assertEqual(guard.event_paths(event), expected, repr(patch))
+        self.assertGreater(hits, 1000)
+
+    def test_short_flags_match_the_old_patterns(self) -> None:
+        atoms = ("-", "-", "a", "c", "f", "n", "z", "A", "C", "1", "=", " ", "é")
+        for token in self._strings(atoms, 1603, longest=7):
+            for letter in "cfn":
+                expected = bool(re.fullmatch(f"-[a-z]*{letter}[a-z]*", token))
+                self.assertEqual(commands._is_short_flag(token, letter), expected, (token, letter))
+
+    def test_duration_parser_matches_the_old_pattern(self) -> None:
+        atoms = ("0", "1", "5", "９", "m", "h", "M", "H", " ", "\t", "\n", "x", "-", ".")
+        for text in self._strings(atoms, 1604, longest=7):
+            match = self.OLD_DURATION.fullmatch(text.lower())
+            expected = None
+            if match:
+                expected = int(match.group(1)) * (60 if match.group(2) == "h" else 1) or None
+            try:
+                actual = trace_config.parse_duration_minutes(text)
+            except ValueError:
+                actual = None
+            self.assertEqual(actual, expected, repr(text))
+
+    def test_python_loops_execute_in_proportion_to_the_input(self) -> None:
+        """Counted, not timed: executed lines in the routines that loop in Python."""
+
+        def executed(function, argument) -> int:
+            count = 0
+
+            def tracer(frame, event, _arg):
+                nonlocal count
+                if event == "call" and frame.f_code is not function.__code__ and frame.f_back is None:
+                    return None
+                if frame.f_code is function.__code__ and event == "line":
+                    count += 1
+                return tracer
+
+            previous = sys.gettrace()
+            sys.settrace(tracer)
+            try:
+                function(argument)
+            finally:
+                sys.settrace(previous)
+            return count
+
+        cases = {
+            "heredoc owner": (commands._feeds_shell, lambda n: "echo " + ";" * n + " <<A"),
+            "heredoc owner words": (commands._feeds_shell, lambda n: "sudo A=1 ./ " * (n // 12)),
+            "patch header": (guard._patch_paths, lambda n: "*** Move to: a b\n" * (n // 17)),
+        }
+        for name, (function, make) in cases.items():
+            with self.subTest(case=name):
+                small, large = executed(function, make(1_000)), executed(function, make(8_000))
+                self.assertGreater(small, 100)
+                self.assertLessEqual(large, small * 9, f"{name}: {small} -> {large}")
+
+    def test_work_grows_in_proportion_to_the_input(self) -> None:
+        def refused(value: str) -> None:
+            with self.assertRaises(ValueError):
+                trace_config.parse_duration_minutes(value)
+
+        def patch(size: int) -> None:
+            guard.event_paths(guard.Event("apply_patch", {"command": "*** Move to: " + " " * size + "x\n"}, None, None))
+
+        cases = {
+            "wrapper flag": lambda n: commands.detect_family("Bash", "bash -" + "c" * n + "1", windows_host=False),
+            "push flag": lambda n: decide("git push -" + "f" * n + "1"),
+            "commit flag": lambda n: decide("git commit -" + "n" * n + "1"),
+            "heredoc owner": lambda n: commands._strip_heredocs("echo " + ";" * n + " <<A"),
+            "patch header": patch,
+            "duration": lambda n: refused("1" + " " * n + "x"),
+        }
+        small, large = 8_000, 64_000
+        for name, run in cases.items():
+            with self.subTest(case=name):
+                timings = []
+                for size in (small, large):
+                    best = float("inf")
+                    for _ in range(3):
+                        start = time.perf_counter()
+                        run(size)
+                        best = min(best, time.perf_counter() - start)
+                    timings.append(best)
+                # Eight times the input: proportional work is about 8x, quadratic work about 64x.
+                self.assertLess(timings[1], max(timings[0], 0.005) * 24, f"{name}: {timings}")
 
 
 if __name__ == "__main__":

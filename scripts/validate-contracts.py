@@ -30,7 +30,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from qa_report import TEST_CASE_ID_RE, defined_test_case_ids, table_cells
+from qa_report import defined_test_case_ids, parse_traceability_matrix, visible_lines
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "docs" / "contracts"
@@ -94,36 +94,31 @@ def validate_test_report_markdown(text: str, schema: dict[str, Any]) -> list[str
     """Validate a QA Function Test Report Markdown file against test-report.schema.json."""
     errors: list[str] = []
     required_sections = schema["properties"]["required_sections"]["const"]
+    visible_text = "\n".join(line for _, line in visible_lines(text))
 
     last_pos = -1
+    has_section_12 = False
     for section in required_sections:
         marker = f"## {section}"
-        pos = text.find(marker)
-        if pos == -1:
+        match = re.search(rf"^{re.escape(marker)}[ \t]*$", visible_text, re.MULTILINE)
+        if match is None:
             errors.append(f"Missing required section heading: '{marker}'")
             continue
+        pos = match.start()
         if pos < last_pos:
             errors.append(f"Section out of order: '{marker}'")
         last_pos = pos
+        if section == "Section 12: Traceability Matrix":
+            has_section_12 = True
 
-    trace_section_idx = text.find("## Section 12: Traceability Matrix")
-    if trace_section_idx != -1:
-        next_section_idx = text.find("## Section 13:", trace_section_idx)
-        trace_block = text[trace_section_idx : next_section_idx if next_section_idx != -1 else len(text)]
-        if "| Gap |" in trace_block or "| gap |" in trace_block:
-            errors.append("Traceability Matrix contains uncovered 'Gap' entries")
-        if not re.search(r"URD-[0-9]{3,}", trace_block):
-            errors.append("Traceability Matrix must reference at least one URD-xxx ID")
+    if has_section_12:
         defined_ids = defined_test_case_ids(text)
-        for line in trace_block.splitlines():
-            cells = table_cells(line)
-            if len(cells) < 5 or cells[4].casefold() not in {"covered", "partial", "gap"}:
-                continue
-            test_refs = set(TEST_CASE_ID_RE.findall(cells[3]))
-            if cells[4].casefold() == "covered" and not test_refs:
-                errors.append(f"Covered Traceability Matrix row ({cells[0]} / {cells[1]}) requires a test case ID")
-            for tc in sorted(test_refs - defined_ids):
-                errors.append(f"Traceability Matrix row ({cells[0]} / {cells[1]}) references undefined test case ID: {tc}")
+        _, _, matrix_errors, has_any_urd = parse_traceability_matrix(
+            text, defined_ids, allow_partial=True
+        )
+        errors.extend(matrix_errors)
+        if not has_any_urd:
+            errors.append("test-report.md: Traceability Matrix must reference at least one URD-xxx ID")
 
     return errors
 

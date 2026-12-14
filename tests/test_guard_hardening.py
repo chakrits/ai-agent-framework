@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -590,6 +591,114 @@ class TestInstalledCopy(unittest.TestCase):
         for command in (["scripts/validate-contracts.py", "--check-defaults"], ["scripts/doctor.py"], ["scripts/sdlc_hook.py", "--version"]):
             subprocess.run([sys.executable, *command], cwd=self.repo, env=self.env, capture_output=True, check=False)
         self.assertEqual(sorted(p.as_posix() for p in (self.repo / "scripts").rglob("__pycache__")), [])
+
+
+
+class TestInputLimits(unittest.TestCase):
+    """PLAN-016 A1: the input is bounded before any of it is parsed."""
+
+    LIMIT = commands.MAX_ANALYZED_CHARS
+
+    def _wrapped(self, length: int) -> str:
+        head, tail = 'bash -c "echo hi" ', ""
+        return head + "a" * (length - len(head) - len(tail)) + tail
+
+    def test_oversize_command_is_denied_without_being_parsed(self) -> None:
+        def parsed(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("an oversize command reached the parser")
+
+        for tool, windows in (("Bash", False), ("PowerShell", True)):
+            with self.subTest(tool=tool), mock.patch.object(commands, "detect_family", parsed), mock.patch.object(
+                commands, "analyze", parsed
+            ):
+                decision = decide(self._wrapped(self.LIMIT + 1), tool=tool, windows=windows)
+                self.assertFalse(decision.allowed)
+                self.assertIn("cannot be analysed in time", decision.reason)
+
+    def test_command_at_the_limit_is_still_analysed(self) -> None:
+        for role in (None, DEV):
+            with self.subTest(role=role):
+                allowed = decide(self._wrapped(self.LIMIT), role)
+                self.assertTrue(allowed.allowed, allowed.reason)
+                over = decide(self._wrapped(self.LIMIT + 1), role)
+                self.assertFalse(over.allowed)
+
+    def test_dangerous_command_at_the_limit_is_still_denied(self) -> None:
+        command = "git push --force # " + "a" * self.LIMIT
+        self.assertIn("Force push", decide(command[: self.LIMIT]).reason)
+
+    def test_overlong_path_field_is_denied_without_being_resolved(self) -> None:
+        def resolved(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("an overlong path was resolved")
+
+        for field in ("file_path", "path", "notebook_path"):
+            payload = {"tool_name": "Write", "cwd": "/r", "tool_input": {field: "d/" * 2048 + "x"}}
+            with self.subTest(field=field), mock.patch.object(paths, "to_repo_relative", resolved):
+                decision = guard.decide(guard.parse_event(payload), POLICY, {}, "/r", False, lambda _rel: False)
+                self.assertFalse(decision.allowed)
+                self.assertIn("characters", decision.reason)
+                self.assertNotIn("d/d/", decision.reason)
+
+    def test_path_at_the_limit_is_judged_normally(self) -> None:
+        self.assertTrue(decide_write("d/" * 2047 + "ab").allowed)
+
+
+class TestHookPayloadLimit(unittest.TestCase):
+    """PLAN-016 A1: an oversize or unreadable payload is denied, even when errors are allowed to fail open."""
+
+    def _run(self, payload: bytes, platform: str, fail_open: str = "") -> subprocess.CompletedProcess:
+        env = {**os.environ, "SDLC_TRACE_LEVEL": "off", "SDLC_GUARD_FAIL_OPEN": fail_open}
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts" / "sdlc_hook.py"), "pretooluse", "--platform", platform],
+            input=payload,
+            capture_output=True,
+            env=env,
+            timeout=60,
+        )
+
+    def test_oversize_payload_is_denied_on_every_adapter(self) -> None:
+        payload = json.dumps(
+            {"tool_name": "Write", "tool_input": {"file_path": "notes.txt", "content": "x" * (32 * 1024 * 1024)}}
+        ).encode("utf-8")
+        for platform in ("claude", "codex", "antigravity"):
+            for fail_open in ("", "1"):
+                with self.subTest(platform=platform, fail_open=fail_open):
+                    result = self._run(payload, platform, fail_open)
+                    if platform == "antigravity":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(b"deny", result.stdout)
+                        self.assertIn(b"larger than", result.stdout)
+                    else:
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(b"BLOCKED: hook payload is larger than", result.stderr)
+
+    def test_large_ordinary_payload_is_still_allowed(self) -> None:
+        payload = json.dumps(
+            {"tool_name": "Write", "tool_input": {"file_path": "docs/notes.txt", "content": "x" * (4 * 1024 * 1024)}}
+        ).encode("utf-8")
+        self.assertEqual(self._run(payload, "claude").returncode, 0)
+
+    def test_stdin_read_error_fails_closed(self) -> None:
+        code = (
+            "import io, runpy, sys\n"
+            "class Broken(io.RawIOBase):\n"
+            "    def readable(self): return True\n"
+            "    def readinto(self, _b): raise OSError('boom')\n"
+            "sys.stdin = io.TextIOWrapper(io.BufferedReader(Broken()))\n"
+            "sys.argv = ['sdlc_hook.py', 'pretooluse', '--platform', sys.argv[1]]\n"
+            f"runpy.run_path({str(ROOT / 'scripts' / 'sdlc_hook.py')!r}, run_name='__main__')\n"
+        )
+        env = {**os.environ, "SDLC_TRACE_LEVEL": "off", "SDLC_GUARD_FAIL_OPEN": ""}
+        for platform, expected, stream, text in (
+            ("claude", 2, "stderr", "BLOCKED: sdlc guard internal error"),
+            ("antigravity", 0, "stdout", "deny"),
+        ):
+            with self.subTest(platform=platform):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", code, platform], capture_output=True, text=True, env=env, timeout=30
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn(text, getattr(result, stream))
 
 
 if __name__ == "__main__":

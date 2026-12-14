@@ -15,6 +15,8 @@ from . import commands, paths, route_state
 POLICY_PATH = Path(__file__).with_name("policy.json")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.MULTILINE)
+# PATH_MAX on Linux; no file system here accepts a longer path.
+MAX_PATH_CHARS = 4_096
 
 
 @dataclass
@@ -230,12 +232,18 @@ def decide(
     if (is_write_tool or event.tool_name in {"Read", "view_file"}) and not extracted_paths:
         reasons.append(f"Tool {event.tool_name} requires a target file_path (fail-closed).")
     for p in extracted_paths:
+        if len(p) > MAX_PATH_CHARS:
+            reasons.append(f"Path is longer than {MAX_PATH_CHARS} characters and cannot be checked.")
+            continue
         check_path(p, write=is_write_tool)
 
     command = _command_text(event.tool_input.get("command"))
     if event.tool_name in policy.get("shell_tools", []) and command is None:
         reasons.append(f"Shell tool {event.tool_name} requires a command string (fail-closed).")
-    if command and event.tool_name != "apply_patch":
+    if command and event.tool_name != "apply_patch" and len(command) > commands.MAX_ANALYZED_CHARS:
+        # Bound the original text before any parsing, wrapper unwrapping included.
+        reasons.append(commands.OVERSIZE_REASON)
+    elif command and event.tool_name != "apply_patch":
         family, inner = commands.detect_family(event.tool_name, command, windows_host=windows_host)
         facts = commands.analyze(inner, family)
         reasons.extend(

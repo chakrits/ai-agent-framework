@@ -178,6 +178,9 @@ def split_segments(command: str, family: str, *, redirect_aware: bool = True) ->
 
 # A hook that takes too long may be cut off by the host, so a command longer than this is refused instead of analysed.
 MAX_ANALYZED_CHARS = 262_144
+OVERSIZE_REASON = (
+    f"Command is longer than {MAX_ANALYZED_CHARS} characters and cannot be analysed in time; split it into smaller commands."
+)
 _OP_MARK = "\x01"
 _OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>[|!]?|>[|!]?|<>|<)(.*)$")
 
@@ -788,9 +791,7 @@ def dangerous_command_reasons(
         reasons.append(f"Agents may not set human-only override {name} inline - a human must export it in their own shell.")
 
     if facts.oversize:
-        reasons.append(
-            f"Command is longer than {MAX_ANALYZED_CHARS} characters and cannot be analysed in time; split it into smaller commands."
-        )
+        reasons.append(OVERSIZE_REASON)
     for operator in facts.unreadable_redirects:
         reasons.append(f"Redirect '{operator}' has no target the guard can read; write it as '{operator} <file>'.")
 

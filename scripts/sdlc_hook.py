@@ -107,6 +107,11 @@ except BaseException as exc:  # noqa: BLE001 - includes SyntaxError and SystemEx
     raise SystemExit(_guard_unloadable(sys.argv[1:], exc))
 
 BLOCK = 2
+MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
+
+
+class _PayloadTooLarge(Exception):
+    """The PreToolUse payload exceeds what the hook will judge."""
 
 
 def _configure_stdio() -> None:
@@ -119,6 +124,18 @@ def _read_stdin() -> str:
     if sys.stdin is None or sys.stdin.isatty():
         return ""
     return sys.stdin.buffer.read().decode("utf-8", errors="replace")
+
+
+def _read_payload() -> str:
+    """Read a PreToolUse payload of at most MAX_PAYLOAD_BYTES; drain and refuse anything longer."""
+    if sys.stdin is None or sys.stdin.isatty():
+        return ""
+    data = sys.stdin.buffer.read(MAX_PAYLOAD_BYTES + 1)
+    if len(data) > MAX_PAYLOAD_BYTES:
+        while sys.stdin.buffer.read(65536):
+            pass
+        raise _PayloadTooLarge
+    return data.decode("utf-8", errors="replace")
 
 
 def _repo_root() -> str:
@@ -219,7 +236,10 @@ def _fail_closed(exc: BaseException, platform: str = "claude") -> int:
         if platform == "antigravity":
             print(agy_adapter.format_pretooluse_decision(True))
         return 0
-    msg = f"BLOCKED: sdlc guard internal error (fail-closed): {exc!r}"
+    return _deny(f"BLOCKED: sdlc guard internal error (fail-closed): {exc!r}", platform)
+
+
+def _deny(msg: str, platform: str) -> int:
     if platform == "antigravity":
         print(agy_adapter.format_pretooluse_decision(False, msg))
         return 0
@@ -228,14 +248,17 @@ def _fail_closed(exc: BaseException, platform: str = "claude") -> int:
 
 
 def cmd_pretooluse(platform: str = "claude") -> int:
-    raw = _read_stdin()
-    if not raw.strip():
-        return _fail_closed(ValueError("empty PreToolUse payload"), platform)
     try:
+        raw = _read_payload()
+        if not raw.strip():
+            return _fail_closed(ValueError("empty PreToolUse payload"), platform)
         payload = json.loads(raw)
         if not isinstance(payload, dict):
             raise ValueError("hook payload must be a JSON object")
         return _evaluate(payload, platform, record=True)
+    except _PayloadTooLarge:
+        # A limit, not an internal error: SDLC_GUARD_FAIL_OPEN must not turn it into an allow.
+        return _deny(f"BLOCKED: hook payload is larger than {MAX_PAYLOAD_BYTES} bytes and cannot be checked.", platform)
     except Exception as exc:  # noqa: BLE001 - guard must fail closed on any error
         return _fail_closed(exc, platform)
 

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -17,6 +18,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
 # PATH_MAX on Linux; no file system here accepts a longer path.
 MAX_PATH_CHARS = 4_096
+# Each worktree's index is a separate git call. Bound how many one event may make, and their total time.
+MAX_WORKTREE_LOOKUPS = 64
+MAX_LOOKUP_SECONDS = 10.0
 
 
 @dataclass
@@ -61,6 +65,11 @@ def resolve_role(event: Event, env: Mapping[str, str]) -> str:
     return role.rsplit(":", 1)[-1].strip() or "main"
 
 
+def _assume_tracked(_rel: str) -> bool:
+    """The answer for an index that cannot be read: treat the file as an existing oracle (fail closed)."""
+    return True
+
+
 def _command_text(value: Any) -> str | None:
     if isinstance(value, str):
         return value
@@ -91,19 +100,20 @@ def event_paths(event: Event) -> list[str]:
     return found
 
 
-def git_is_tracked(repo_root: str) -> Callable[[str], bool]:
+def git_is_tracked(repo_root: str, timeout: float = MAX_LOOKUP_SECONDS) -> Callable[[str], bool]:
     """Case-insensitive tracked-file check.
 
     Git pathspecs are case-sensitive, so `TESTS/Test_A.py` would look untracked on NTFS/APFS even though it
     is the same file. Read the index once and compare casefolded paths instead.
     """
     cache: dict[str, set[str] | None] = {}
+    seconds = [timeout]
 
     def tracked_set() -> set[str] | None:
         if "v" not in cache:
             try:
                 res = subprocess.run(
-                    ["git", "-C", repo_root, "ls-files", "-z"], capture_output=True, check=False, timeout=10
+                    ["git", "-C", repo_root, "-c", "core.fsmonitor=false", "ls-files", "-z"], capture_output=True, check=False, timeout=seconds[0]
                 )
                 cache["v"] = (
                     {p.casefold() for p in res.stdout.decode("utf-8", errors="replace").split("\0") if p}
@@ -120,6 +130,11 @@ def git_is_tracked(repo_root: str) -> Callable[[str], bool]:
             return True  # cannot prove it is new -> treat as an existing oracle (fail closed)
         return rel.replace("\\", "/").casefold() in files
 
+    def limit(remaining: float) -> None:
+        """Shorten the time the index read may take to what is left of a shared budget."""
+        seconds[0] = min(seconds[0], remaining)
+
+    check.limit = limit  # type: ignore[attr-defined]
     return check
 
 
@@ -140,15 +155,47 @@ def decide(
     reasons: list[str] = []
     warnings: list[str] = []
     worktree_checks: dict[str, Callable[[str], bool]] = {}
+    lookups = 0
+    lookup_seconds = 0.0
+
+    def timed(check: Callable[[str], bool]) -> Callable[[str], bool]:
+        """Count what a check spends against the shared budget, and give it only what is left."""
+
+        def run(rel: str) -> bool:
+            nonlocal lookup_seconds
+            remaining = MAX_LOOKUP_SECONDS - lookup_seconds
+            if remaining <= 0:
+                return True
+            limit = getattr(check, "limit", None)
+            if limit:
+                limit(remaining)
+            start = time.monotonic()
+            try:
+                return check(rel)
+            finally:
+                lookup_seconds += time.monotonic() - start
+
+        return run
+
+    root_index = timed(is_tracked)
+
+    def open_worktree_index(name: str) -> Callable[[str], bool]:
+        nonlocal lookups
+        directory = os.path.join(repo_root, ".worktrees", name)
+        if tracked_in_worktree is None and not os.path.isdir(directory):
+            return _assume_tracked  # there is no index to read, and git would lead to the same answer
+        if lookups >= MAX_WORKTREE_LOOKUPS:
+            return _assume_tracked
+        lookups += 1
+        return timed(tracked_in_worktree(name) if tracked_in_worktree else git_is_tracked(directory))
 
     def tracked_for(abs_path: str) -> Callable[[str], bool]:
         """Committed-test check against the index of the worktree the path is in (the root's index otherwise)."""
         name = paths.worktree_name(abs_path, repo_root=repo_root, windows_host=windows_host)
         if not name:
-            return is_tracked
+            return root_index
         if name not in worktree_checks:
-            factory = tracked_in_worktree or (lambda n: git_is_tracked(os.path.join(repo_root, ".worktrees", n)))
-            worktree_checks[name] = factory(name)
+            worktree_checks[name] = open_worktree_index(name)
         return worktree_checks[name]
     active_route = route_state.load(repo_root)
     plan_stage_blocked = bool(

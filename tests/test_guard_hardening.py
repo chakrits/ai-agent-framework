@@ -827,5 +827,111 @@ class TestLinearMatching(unittest.TestCase):
                 self.assertLess(timings[1], max(timings[0], 0.005) * 24, f"{name}: {timings}")
 
 
+
+class TestWorktreeLookupBound(unittest.TestCase):
+    """PLAN-016 A3: external index lookups are bounded, and every skipped one still answers 'tracked'."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = os.path.realpath(self._tmp.name)
+        self.calls: list = []
+
+    def _make(self, count: int) -> list:
+        names = [f"w{i}" for i in range(count)]
+        for name in names:
+            os.makedirs(os.path.join(self.root, ".worktrees", name))
+        return names
+
+    def _listing(self, returncode: int = 0, cost: float = 0.0, clock: list | None = None):
+        def fake(command, **kwargs):
+            self.calls.append(kwargs.get("timeout"))
+            if clock is not None:
+                clock[0] += cost
+            return subprocess.CompletedProcess(command, returncode, stdout=b"")
+
+        return fake
+
+    def _touch(self, names: list, role: str = DEV):
+        command = "touch " + " ".join(f".worktrees/{name}/tests/test_new.py" for name in names)
+        event = guard.parse_event(
+            {"tool_name": "Bash", "cwd": self.root, "tool_input": {"command": command}, "agent_type": role}
+        )
+        return guard.decide(event, POLICY, {}, self.root, False, lambda _rel: False)
+
+    def test_missing_worktrees_cost_no_lookup_and_stay_denied(self) -> None:
+        with mock.patch.object(guard.subprocess, "run", self._listing()):
+            decision = self._touch([f"gone{i}" for i in range(500)])
+        self.assertEqual(self.calls, [])
+        self.assertFalse(decision.allowed)
+        self.assertIn("committed tests", decision.reason)
+
+    def test_lookups_are_allowed_up_to_the_limit(self) -> None:
+        names = self._make(guard.MAX_WORKTREE_LOOKUPS)
+        with mock.patch.object(guard.subprocess, "run", self._listing()):
+            decision = self._touch(names)
+        self.assertTrue(decision.allowed, decision.reason)
+        self.assertEqual(len(self.calls), guard.MAX_WORKTREE_LOOKUPS)
+
+    def test_one_over_the_limit_is_denied_without_another_lookup(self) -> None:
+        names = self._make(guard.MAX_WORKTREE_LOOKUPS + 1)
+        with mock.patch.object(guard.subprocess, "run", self._listing()):
+            decision = self._touch(names)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(len(self.calls), guard.MAX_WORKTREE_LOOKUPS)
+
+    def test_total_lookup_time_is_bounded(self) -> None:
+        names, clock = self._make(10), [1000.0]
+        with mock.patch.object(guard.subprocess, "run", self._listing(cost=4.0, clock=clock)), mock.patch.object(
+            guard.time, "monotonic", lambda: clock[0]
+        ):
+            decision = self._touch(names)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(self.calls, [10.0, 6.0, 2.0])
+
+    def test_index_read_runs_no_command_configured_in_the_directory(self) -> None:
+        marker = os.path.join(self.root, "ran")
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        value = f'echo x >> "{marker.replace(os.sep, "/")}" #'
+        subprocess.run(["git", "-C", self.root, "config", "core.fsmonitor", value], check=True)
+        subprocess.run(["git", "-C", self.root, "ls-files", "-z"], check=True, capture_output=True)
+        if not os.path.exists(marker):
+            self.skipTest("this git does not consult core.fsmonitor for ls-files")
+        os.remove(marker)
+        guard.git_is_tracked(self.root)("tests/test_new.py")
+        self.assertFalse(os.path.exists(marker))
+
+    def test_root_index_read_shares_the_time_budget(self) -> None:
+        clock = [1000.0]
+        for count, expected, allowed in ((2, [10.0, 6.0, 2.0], True), (3, [10.0, 6.0, 2.0], False)):
+            names = self._make(count)
+            self.calls.clear()
+            command = "touch tests/test_new.py " + " ".join(f".worktrees/{n}/tests/test_new.py" for n in names)
+            event = guard.parse_event(
+                {"tool_name": "Bash", "cwd": self.root, "tool_input": {"command": command}, "agent_type": DEV}
+            )
+            with self.subTest(worktrees=count), mock.patch.object(
+                guard.subprocess, "run", self._listing(cost=4.0, clock=clock)
+            ), mock.patch.object(guard.time, "monotonic", lambda: clock[0]):
+                decision = guard.decide(event, POLICY, {}, self.root, False, guard.git_is_tracked(self.root))
+                self.assertEqual(self.calls, expected)
+                self.assertEqual(decision.allowed, allowed, decision.reason)
+            shutil.rmtree(os.path.join(self.root, ".worktrees"))
+
+    def test_unreadable_index_stays_denied_and_new_tests_stay_allowed(self) -> None:
+        names = self._make(1)
+        with mock.patch.object(guard.subprocess, "run", self._listing(returncode=128)):
+            self.assertFalse(self._touch(names).allowed)
+        with mock.patch.object(guard.subprocess, "run", self._listing()):
+            self.assertTrue(self._touch(names).allowed)
+
+    def test_main_session_is_not_affected_by_the_limit(self) -> None:
+        names = self._make(guard.MAX_WORKTREE_LOOKUPS + 1)
+        with mock.patch.object(guard.subprocess, "run", self._listing()):
+            decision = self._touch(names, role="main")
+        self.assertTrue(decision.allowed, decision.reason)
+        self.assertEqual(self.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

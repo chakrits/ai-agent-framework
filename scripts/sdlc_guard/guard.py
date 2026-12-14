@@ -18,6 +18,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
 # PATH_MAX on Linux; no file system here accepts a longer path.
 MAX_PATH_CHARS = 4_096
+# Path checks per event, from path fields, patch headers and command tokens together (PLAN-016 A4).
+MAX_PATH_CHECKS = 32_768
+# What a denial reports. The verdict never depends on these.
+MAX_REPORTED_REASONS = 50
+MAX_REASON_CHARS = 1_000
 # Each worktree's index is a separate git call. Bound how many one event may make, and their total time.
 MAX_WORKTREE_LOOKUPS = 64
 MAX_LOOKUP_SECONDS = 10.0
@@ -68,6 +73,15 @@ def resolve_role(event: Event, env: Mapping[str, str]) -> str:
 def _assume_tracked(_rel: str) -> bool:
     """The answer for an index that cannot be read: treat the file as an existing oracle (fail closed)."""
     return True
+
+
+def _path_budget_reason(what: str, limit: int) -> str:
+    return f"Event exceeds the guard's analysis limit for {what} ({limit}); split it into smaller operations."
+
+
+def _bounded(reasons: list[str]) -> list[str]:
+    """The first reasons in order, each cut to a fixed length."""
+    return [r if len(r) <= MAX_REASON_CHARS else r[:MAX_REASON_CHARS] + " (truncated)" for r in reasons[:MAX_REPORTED_REASONS]]
 
 
 def _command_text(value: Any) -> str | None:
@@ -290,7 +304,15 @@ def decide(
     extracted_paths = event_paths(event)
     if (is_write_tool or event.tool_name in {"Read", "view_file"}) and not extracted_paths:
         reasons.append(f"Tool {event.tool_name} requires a target file_path (fail-closed).")
-    for p in extracted_paths:
+    path_bytes = sum(len(p.encode("utf-8", "surrogatepass")) for p in extracted_paths)
+    path_overflow = None
+    if len(extracted_paths) > MAX_PATH_CHECKS:
+        path_overflow = _path_budget_reason("path checks", MAX_PATH_CHECKS)
+    elif path_bytes > commands.MAX_RETAINED_BYTES:
+        path_overflow = _path_budget_reason("path bytes", commands.MAX_RETAINED_BYTES)
+    if path_overflow:
+        reasons.append(path_overflow)
+    for p in () if path_overflow else extracted_paths:
         if len(p) > MAX_PATH_CHARS:
             reasons.append(f"Path is longer than {MAX_PATH_CHARS} characters and cannot be checked.")
             continue
@@ -310,8 +332,13 @@ def decide(
                 facts, env, allow_force_with_lease=bool(policy.get("allow_force_with_lease", False))
             )
         )
-        for tok in sorted(facts.path_tokens):
-            check_path(tok, write=tok in facts.write_targets)
+        # An incomplete or over-budget analysis is already a denial; checking its paths would only spend time.
+        submitted = len(extracted_paths) + len(facts.path_tokens)
+        if not facts.over_budget and submitted > MAX_PATH_CHECKS:
+            reasons.append(_path_budget_reason("path checks", MAX_PATH_CHECKS))
+        elif not facts.over_budget:
+            for tok in sorted(facts.path_tokens):
+                check_path(tok, write=tok in facts.write_targets)
         if role_rules.get("fail_closed_unresolved_cd") and facts.unresolved_writes:
             reasons.append(
                 f"{role} cannot write relative paths after a directory change the guard cannot resolve: "
@@ -319,6 +346,9 @@ def decide(
                 + " (run from the repository root, or write to a path that does not depend on a changed directory)"
             )
 
-    reasons = list(dict.fromkeys(reasons))
+    found = list(dict.fromkeys(reasons))
+    reasons = _bounded(found)
     warnings = list(dict.fromkeys(warnings))
-    return Decision(allowed=not reasons, reason="; ".join(reasons), reasons=reasons, warnings=warnings)
+    omitted = len(found) - len(reasons)
+    report = reasons + ([f"{omitted} more reasons not shown."] if omitted else [])  # not a reason of its own
+    return Decision(allowed=not reasons, reason="; ".join(report), reasons=reasons, warnings=warnings)

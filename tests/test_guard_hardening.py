@@ -933,5 +933,124 @@ class TestWorktreeLookupBound(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+
+class TestAnalysisBudgets(unittest.TestCase):
+    """PLAN-016 A4: analysis stops at a budget with a deny; it never guesses, truncates input or raises."""
+
+    ROLES = ("main", DEV)
+    # (usage key, constant in commands, a command that uses it)
+    CAPS = (
+        ("segments", "MAX_SEGMENTS", "echo a; echo b; echo c"),
+        ("tokens", "MAX_TOKENS", "echo a b c d"),
+        ("entries", "MAX_ENTRIES", "echo a b c d > out.txt"),
+        ("bytes", "MAX_RETAINED_BYTES", "echo ทดสอบ words > out.txt"),
+        ("directory", "MAX_TRACKED_DIR_CHARS", "cd docs/plans && echo a"),
+    )
+
+    def test_each_budget_allows_at_its_limit_and_denies_one_over(self) -> None:
+        for key, constant, command in self.CAPS:
+            used = commands.analyze(command, "posix").usage[key]
+            self.assertGreater(used, 1, key)
+            for role in self.ROLES:
+                with self.subTest(budget=key, role=role):
+                    with mock.patch.object(commands, constant, used):
+                        allowed = decide(command, role)
+                        self.assertTrue(allowed.allowed, allowed.reason)
+                    with mock.patch.object(commands, constant, used - 1):
+                        denied = decide(command, role)
+                        self.assertFalse(denied.allowed)
+                        self.assertIn(f"({used - 1})", denied.reason)
+                        self.assertNotIn(command, denied.reason)
+
+    def test_usage_matches_an_independent_count(self) -> None:
+        # Two passes (legacy and marker-aware) over two segments of two tokens each.
+        usage = commands.analyze("echo a; echo b", "posix").usage
+        self.assertEqual((usage["segments"], usage["tokens"]), (4, 8))
+
+    def test_directory_over_the_cap_is_denied_for_every_role(self) -> None:
+        limit = commands.MAX_TRACKED_DIR_CHARS
+        self.assertEqual(limit, 4096)
+        for role in self.ROLES:
+            for command in (f"cd {'d' * (limit + 1)} && echo x > n.txt", f"git -C {'d' * 2048} -C {'d' * 2048} status",
+                            f"cd /{'d' * limit} && echo x > n.txt"):
+                with self.subTest(role=role, length=len(command)):
+                    decision = decide(command, role)
+                    self.assertFalse(decision.allowed)
+                    self.assertIn("directory", decision.reason)
+        self.assertTrue(decide(f"cd {'d' * limit} && echo a").allowed)
+
+    def test_long_directory_chain_is_denied_in_bounded_time(self) -> None:
+        for command in ("; ".join(f"cd d{i}; echo x" for i in range(6000)), " ".join(["git"] + ["-C d"] * 20000) + " status"):
+            start = time.perf_counter()
+            decision = decide(command)
+            self.assertLess(time.perf_counter() - start, 5.0)
+            self.assertFalse(decision.allowed)
+            self.assertIn("analysis limit", decision.reason)
+
+    def _patch(self, names: list) -> guard.Decision:
+        command = "".join(f"*** Add File: {name}\n" for name in names)
+        event = guard.parse_event({"tool_name": "apply_patch", "cwd": "/r", "tool_input": {"command": command}})
+        return guard.decide(event, POLICY, {}, "/r", False, lambda _rel: False)
+
+    def test_path_checks_are_counted_before_any_path_is_resolved(self) -> None:
+        def resolved(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("a path was resolved past the budget")
+
+        with mock.patch.object(guard, "MAX_PATH_CHECKS", 3):
+            self.assertTrue(self._patch(["docs/a", "docs/b", "docs/c"]).allowed)
+            with mock.patch.object(paths, "to_repo_relative", resolved):
+                decision = self._patch(["docs/a", "docs/a", "docs/a", "docs/a"])
+                self.assertFalse(decision.allowed)
+                self.assertIn("(3)", decision.reason)
+                shell = decide("cat a b c d")
+                self.assertFalse(shell.allowed)
+        with mock.patch.object(commands, "MAX_RETAINED_BYTES", 20), mock.patch.object(paths, "to_repo_relative", resolved):
+            self.assertFalse(self._patch(["docs/" + "x" * 30]).allowed)
+
+    def test_reported_reasons_are_bounded_and_the_verdict_is_unchanged(self) -> None:
+        decision = self._patch([f"scripts/sdlc_guard/f{i}.py" for i in range(500)])
+        self.assertFalse(decision.allowed)
+        self.assertEqual(len(decision.reasons), guard.MAX_REPORTED_REASONS)
+        self.assertIn("450 more reasons not shown.", decision.reason)
+        long = self._patch(["scripts/sdlc_guard/" + "y" * 3000])
+        self.assertFalse(long.allowed)
+        self.assertLessEqual(max(len(r) for r in long.reasons), guard.MAX_REASON_CHARS + 20)
+        self.assertLess(len(decision.reason), 60_000)
+
+    def test_over_budget_is_a_denial_through_every_adapter_even_when_errors_may_fail_open(self) -> None:
+        shapes = {
+            "tracked directory characters": "cd " + "d" * (commands.MAX_TRACKED_DIR_CHARS + 1),
+            "command segments": "a;" * (commands.MAX_SEGMENTS // 2 + 1),  # read twice: just over
+            "command tokens": "echo " + "a " * (commands.MAX_TOKENS // 2),
+            "retained entries": "cd d && touch " + " ".join(f"f{i}" for i in range(commands.MAX_ENTRIES // 4 + 1)),
+            "retained bytes": "cd " + "d" * 4000 + " && touch " + " ".join(f"f{i}" for i in range(1200)),
+            "path checks": "cat " + " ".join(f"f{i}" for i in range(guard.MAX_PATH_CHECKS + 1)),
+        }
+        env = {**os.environ, "SDLC_TRACE_LEVEL": "off", "SDLC_GUARD_FAIL_OPEN": "1"}
+        for what, command in shapes.items():
+            self.assertLess(len(command), commands.MAX_ANALYZED_CHARS, what)
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}).encode("utf-8")
+            for platform in ("claude", "codex", "antigravity"):
+                with self.subTest(budget=what, platform=platform):
+                    result = subprocess.run(
+                        [sys.executable, "-B", str(ROOT / "scripts" / "sdlc_hook.py"), "pretooluse", "--platform", platform],
+                        input=payload, capture_output=True, env=env, timeout=60,
+                    )
+                    report = result.stdout if platform == "antigravity" else result.stderr
+                    self.assertEqual(result.returncode, 0 if platform == "antigravity" else 2, report[:200])
+                    if platform == "antigravity":
+                        self.assertIn(b'"deny"', result.stdout)
+                    self.assertIn(f"analysis limit for {what}".encode(), report)
+                    self.assertNotIn(b"internal error", report)
+
+    def test_ordinary_large_commands_stay_allowed(self) -> None:
+        echoes = "; ".join(f"echo {i}" for i in range(16000))
+        for command in (echoes, echoes + " # done", 'echo "' + "ทดสอบข้อความยาว " * 5000 + '" > notes.txt',
+                        "cd docs && echo " + "word " * 40000):
+            with self.subTest(start=command[:20], length=len(command)):
+                decision = decide(command)
+                self.assertTrue(decision.allowed, decision.reason)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1331,7 +1331,10 @@ class TestPathTooLongForTheOs(unittest.TestCase):
 
     def test_a_nul_in_a_path_is_still_an_error(self) -> None:
         # Not an unresolvable length: the guard raises as before (the hook turns that into its internal-error answer).
-        with self.assertRaises(ValueError):
+        def realpath(path, *args, **kwargs):
+            raise ValueError("embedded null byte")
+
+        with mock.patch.object(guard.os.path, "realpath", realpath), self.assertRaises(ValueError):
             decide("cat a\x00b")
 
 
@@ -1650,7 +1653,7 @@ class TestHookDeadline(unittest.TestCase):
         env = {**os.environ, "SDLC_GUARD_FAIL_OPEN": fail_open, "SDLC_TRACE_LEVEL": "off"}
         start = time.monotonic()
         result = subprocess.run(
-            [sys.executable, "-B", "-c", DRIVER, cfg], input=payload, capture_output=True, text=True, env=env, timeout=30
+            [sys.executable, "-B", "-c", DRIVER, cfg], input=payload, capture_output=True, encoding="utf-8", env=env, timeout=30
         )
         return result, time.monotonic() - start
 

@@ -319,7 +319,15 @@ def decide(
                     )
         # Always inspect the realpath on _depth == 0 (catches symlinked parent dirs even for non-existent new files).
         if _depth == 0:
-            real = paths.canonical(os.path.realpath(abs_path), windows_host=windows_host)
+            try:
+                resolved = os.path.realpath(abs_path)
+            except ValueError:
+                # Some systems refuse to resolve a path this long (Windows with Python 3.10): no such path exists, so there
+                # is no link to follow. A path with a NUL is a different error and still raises.
+                if "\x00" in abs_path:
+                    raise
+                return
+            real = paths.canonical(resolved, windows_host=windows_host)
             real_root = paths.canonical(os.path.realpath(repo_root), windows_host=windows_host).rstrip("/")
             root = paths.canonical(repo_root, windows_host=windows_host).rstrip("/")
             if real_root and (real.casefold() == real_root.casefold() or real.casefold().startswith(real_root.casefold() + "/")):

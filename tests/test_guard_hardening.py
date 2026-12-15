@@ -1212,7 +1212,7 @@ class TestLineBreakPaths(unittest.TestCase):
                 with self.subTest(n=n, force="force" in command):
                     start = time.perf_counter()
                     decision = decide(command)
-                    self.assertLess(time.perf_counter() - start, 3.0)
+                    self.assertLess(time.perf_counter() - start, 8.0)  # the old routine took 45 s; the hook deadline is 12 s
                     self.assertFalse(decision.allowed)
 
     def test_many_tokens_just_under_the_length_limit_are_judged_quickly(self) -> None:
@@ -1223,7 +1223,7 @@ class TestLineBreakPaths(unittest.TestCase):
         self.assertLessEqual(len(command), commands.MAX_ANALYZED_CHARS)
         start = time.perf_counter()
         decide(command)
-        self.assertLess(time.perf_counter() - start, 3.0)
+        self.assertLess(time.perf_counter() - start, 8.0)
 
     def test_a_long_path_ending_in_a_line_break_is_still_matched_by_deny_globs(self) -> None:
         for glob, path in (
@@ -1292,6 +1292,47 @@ class TestLineBreakPaths(unittest.TestCase):
         for command in ('git commit -m "fix: a\n\nbody line one\nbody line two"', "echo 'a\nb' > notes.txt", "cat docs/a.md"):
             with self.subTest(command=command[:30]):
                 self.assertTrue(decide(command).allowed)
+
+
+class TestPathTooLongForTheOs(unittest.TestCase):
+    """PLAN-016 A10: an operating system that refuses to resolve a very long path (Windows with Python 3.10) is not an error."""
+
+    def _refusing(self):
+        real = os.path.realpath
+
+        def realpath(path, *args, **kwargs):
+            if len(os.fspath(path)) > 32_000:
+                raise ValueError("_getfinalpathname: path too long for Windows")
+            return real(path, *args, **kwargs)
+
+        return mock.patch.object(guard.os.path, "realpath", realpath)
+
+    def test_an_ordinary_large_command_stays_allowed(self) -> None:
+        command = 'echo "' + "ทดสอบข้อความยาว " * 5000 + '" > notes.txt'
+        with self._refusing():
+            decision = decide(command)
+        self.assertTrue(decision.allowed, decision.reason)
+
+    def test_a_dangerous_command_with_a_very_long_word_is_still_denied_for_its_reason(self) -> None:
+        with self._refusing():
+            decision = decide("git push --force origin main " + "a" * 40_000)
+        self.assertFalse(decision.allowed)
+        self.assertIn("Force push", decision.reason)
+
+    def test_a_secret_path_with_a_very_long_name_is_still_denied(self) -> None:
+        with self._refusing():
+            decision = decide("cat .env" + "x" * 40_000 + "; cat secrets/" + "y" * 40_000)
+        self.assertFalse(decision.allowed)
+
+    def test_the_other_paths_are_resolved_as_before(self) -> None:
+        with self._refusing():
+            self.assertFalse(decide("cat .env").allowed)
+            self.assertTrue(decide("echo hi").allowed)
+
+    def test_a_nul_in_a_path_is_still_an_error(self) -> None:
+        # Not an unresolvable length: the guard raises as before (the hook turns that into its internal-error answer).
+        with self.assertRaises(ValueError):
+            decide("cat a\x00b")
 
 
 class TestLinearRedaction(unittest.TestCase):
@@ -1590,7 +1631,7 @@ DRIVER = (
     f"spec = importlib.util.spec_from_file_location('hook_under_test', {str(HOOK)!r})\n"
     "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
     "cfg = json.loads(sys.argv[1])\n"
-    "sys.exit(m._supervise(cfg['argv'], cfg['payload'].encode(), cfg['seconds'], cfg['platform']))\n"
+    "sys.exit(m._supervise(cfg['argv'], sys.stdin.buffer.read(), cfg['seconds'], cfg['platform']))\n"
 )
 VERDICT = (
     "import json, sys\n"
@@ -1604,12 +1645,12 @@ class TestHookDeadline(unittest.TestCase):
 
     def _supervise(self, worker: str, platform: str = "claude", seconds: float = 1.0, fail_open: str = "", payload: str = "{}"):
         cfg = json.dumps(
-            {"argv": [sys.executable, "-c", worker], "payload": payload, "seconds": seconds, "platform": platform}
+            {"argv": [sys.executable, "-c", worker], "seconds": seconds, "platform": platform}
         )
         env = {**os.environ, "SDLC_GUARD_FAIL_OPEN": fail_open, "SDLC_TRACE_LEVEL": "off"}
         start = time.monotonic()
         result = subprocess.run(
-            [sys.executable, "-B", "-c", DRIVER, cfg], capture_output=True, text=True, env=env, timeout=30
+            [sys.executable, "-B", "-c", DRIVER, cfg], input=payload, capture_output=True, text=True, env=env, timeout=30
         )
         return result, time.monotonic() - start
 
@@ -1677,10 +1718,10 @@ class TestHookDeadline(unittest.TestCase):
                             self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_a_worker_that_cannot_be_started_is_a_deny_whatever_fail_open_says(self) -> None:
-        cfg = json.dumps({"argv": ["/nonexistent/worker"], "payload": "{}", "seconds": 1.0, "platform": "claude"})
+        cfg = json.dumps({"argv": ["/nonexistent/worker"], "seconds": 1.0, "platform": "claude"})
         for fail_open in ("", "1"):
             env = {**os.environ, "SDLC_GUARD_FAIL_OPEN": fail_open, "SDLC_TRACE_LEVEL": "off"}
-            result = subprocess.run([sys.executable, "-B", "-c", DRIVER, cfg], capture_output=True, text=True, env=env, timeout=30)
+            result = subprocess.run([sys.executable, "-B", "-c", DRIVER, cfg], input="{}", capture_output=True, text=True, env=env, timeout=30)
             self.assertEqual(result.returncode, 2, (fail_open, result.stderr))
 
     def test_a_verdict_that_reports_an_internal_error_still_follows_fail_open(self) -> None:

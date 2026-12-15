@@ -113,12 +113,38 @@ def detect_work_item(env: Mapping[str, str], branch: str | None) -> str | None:
     return m.group(0) if m else None
 
 
+_TOKEN_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+
+
+def _pre_cut(s: str, keep: int) -> str:
+    """The first ``keep`` bytes of ``s`` for redaction, without a partly cut token at the end.
+
+    The start of a secret cut off from its end can pass redaction. If redaction then shrinks the text, that start
+    lands inside what is stored. So when the cut is not at the end of a token, it moves back to the end of the last
+    one, by at most ``_PRE_CUT_SLACK`` bytes; the caller keeps ``keep - _PRE_CUT_SLACK`` bytes at least. A token is a
+    run of letters, digits and ``_.-``. Inside a run that long, the cut goes after the last ``-`` or ``.``, because a
+    token starts after a character that is not a letter, digit or ``_``; with none, the run is one word, and a
+    secret that starts it has at least that many characters and is redacted whole.
+    """
+    raw = s.encode("utf-8", errors="replace")
+    if len(raw) <= keep:
+        return s
+    head = raw[:keep]
+    if raw[keep] in _TOKEN_BYTES:
+        first = max(0, keep - _PRE_CUT_SLACK)
+        at = next((i for i in range(keep - 1, first - 1, -1) if head[i] not in _TOKEN_BYTES), -1)
+        if at < 0:
+            at = next((i for i in range(keep - 1, first - 1, -1) if head[i] in b"-."), -1)
+        if at >= 0:
+            head = head[: at + 1]
+    return head.decode("utf-8", errors="ignore")
+
+
 def _prep(text: Any, limit: int, env: Mapping[str, str]) -> tuple[str, bool, int]:
-    """Truncate (with slack) -> redact -> truncate. Returns (text, truncated, original_bytes)."""
+    """Cut at a word break (with slack) -> redact -> truncate. Returns (text, truncated, original_bytes)."""
     s = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
     size = len(s.encode("utf-8", errors="replace"))
-    pre, _, _ = redact.truncate(s, limit + _PRE_CUT_SLACK)
-    cleaned = redact.redact(pre, env)
+    cleaned = redact.redact(_pre_cut(s, limit + _PRE_CUT_SLACK), env)
     out, _, _ = redact.truncate(cleaned, limit)
     return out, size > limit, size
 

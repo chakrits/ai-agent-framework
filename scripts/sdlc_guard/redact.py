@@ -20,7 +20,14 @@ TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     # One attempt per run of token characters: from every "eyJ" inside a run, the retries take quadratic time. The
     # earliest "eyJ" has the longest first part, so it matches whenever a later one would. ``keep`` is put back.
-    ("jwt", re.compile(r"(?<![A-Za-z0-9_-])(?P<keep>(?:(?!\beyJ)[A-Za-z0-9_-])*)\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    # The part before "eyJ" is looked at, not consumed in a loop, so no state is kept for each of its characters.
+    (
+        "jwt",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?=(?P<keep>[A-Za-z0-9_-]*?)\beyJ)(?P=keep)"
+            r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+        ),
+    ),
 )
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|\Z)", re.DOTALL

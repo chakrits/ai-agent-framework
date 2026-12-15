@@ -1333,6 +1333,134 @@ class TestLinearRedaction(unittest.TestCase):
                 self.assertLess(timings[1], max(timings[0], 0.005) * 24, f"{name}: {timings}")
 
 
+# Split so that this file does not hold a private key marker, which the pre-commit scan rejects.
+KEY_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
+KEY_END = "-----END " + "PRIVATE KEY-----"
+MEMORY_DRIVER = (
+    "import resource, sys\n"
+    f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+    "from sdlc_guard import redact\n"
+    "text = 'abcdef0123456789' * (8 * 1024 * 1024 // 16)\n"
+    "before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+    "redact.find_secrets(text); redact.redact(text, {})\n"
+    "after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+    "print((after - before) * (1 if sys.platform == 'darwin' else 1024))\n"
+)
+
+
+@unittest.skipIf(sys.platform == "win32", "needs the resource module")
+class TestRedactionMemory(unittest.TestCase):
+    """PLAN-016 A8 (R12): scanning a large line with no token in it needs no memory in proportion to its size."""
+
+    def test_a_large_line_adds_little_peak_memory(self) -> None:
+        run = subprocess.run([sys.executable, "-I", "-c", MEMORY_DRIVER], capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertLess(int(run.stdout), 64 * 1024 * 1024, run.stdout)
+
+
+class TestPreparedTextCut(unittest.TestCase):
+    """PLAN-016 A8 (R13): the cut made before redaction can never leave the start of a secret in the stored text."""
+
+    SECRETS = (
+        "sk-ant-" + "Q" * 40,
+        "ghp_" + "Q" * 36,
+        "AKIA" + "Q" * 16,
+        "eyJ" + "Q" * 12 + ".eyJ" + "Q" * 12 + "." + "Q" * 12,
+    )
+    STARTS = ("sk-ant", "ghp_", "AKIA", "eyJ", "QQQ")
+
+    def _text(self, limit: int, secret: str, offset: int, filler: str) -> str:
+        from sdlc_guard import trace
+
+        block = KEY_BEGIN + "\n" + "A" * limit + "\n" + KEY_END + "\n"
+        cut = limit + trace._PRE_CUT_SLACK
+        gap = max(0, cut - len(block) - offset)
+        return block + (filler * (gap // len(filler) + 1))[:gap] + " " + secret
+
+    def test_no_start_of_a_secret_survives_at_any_offset(self) -> None:
+        from sdlc_guard import trace
+
+        for limit in (512, 2048, 65536):
+            for secret in self.SECRETS:
+                for filler in ("y", "y "):
+                    for offset in range(0, len(secret) + 2):
+                        text = self._text(limit, secret, offset, filler)
+                        with self.subTest(limit=limit, secret=secret[:6], filler=filler, offset=offset):
+                            out = trace._prep(text, limit, {})[0]
+                            for start in self.STARTS:
+                                self.assertNotIn(start, out)
+
+    def test_a_run_longer_than_the_slack_is_cut_after_its_last_dash(self) -> None:
+        from sdlc_guard import trace
+
+        block = KEY_BEGIN + "\n" + "A" * 200 + "\n" + KEY_END + "\n"
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 80):
+            for secret in self.SECRETS[:3]:
+                for offset in range(0, len(secret) + 2):
+                    cut = 300 + 80
+                    text = block + "y" * (cut - len(block) - offset) + "-" + secret
+                    with self.subTest(secret=secret[:6], offset=offset):
+                        self.assertNotIn("QQ", trace._prep(text, 300, {})[0])
+
+    def test_the_cut_moves_back_to_the_end_of_the_last_whole_token(self) -> None:
+        from sdlc_guard import trace
+
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 12):
+            cases = (
+                ("aaa bbbb cccc", 8, "aaa bbbb"),            # the cut is at the end of a token
+                ("aaa bbbb cccc", 10, "aaa bbbb "),          # inside one: the token is dropped
+                ("aaa bbbb cccc", 9, "aaa bbbb "),           # a token starts at the cut: it is dropped
+                ("aaa=sk-ant-QQQQ", 12, "aaa="),             # a run of token characters is one token
+                ("a.eyJxx.eyJyy.zz", 10, "a.eyJxx."),         # inside a run that long, a dot starts a token
+                ("é bbbbbbbb", 6, "é "),                     # multi-byte characters are breaks
+                ("k" + "x" * 40 + "-y" * 5, 40, "k" + "x" * 39),  # no break and no dash in 12 bytes: kept
+                ("k" + "x" * 20 + "-" + "x" * 30, 30, "k" + "x" * 20 + "-"),  # a dash is a token start
+                ("k" + "x" * 30 + "." + "x" * 30, 40, "k" + "x" * 30 + "."),  # so is a dot
+                ("short", 40, "short"),
+            )
+            for text, keep, want in cases:
+                with self.subTest(text=text, keep=keep):
+                    self.assertEqual(trace._pre_cut(text, keep), want)
+
+    def test_no_secret_body_survives_a_cut_at_any_place(self) -> None:
+        from sdlc_guard import trace
+
+        rng = random.Random(8101)
+        words = ("a", "bb", "xxxx", "é", "ทด", "token=", KEY_BEGIN, KEY_END, "-", ".", "x" * 30)
+        glue = ("", "", "=", ":", "-", ".", "/", '"', "(", "Authorization: Bearer ", "token=")
+        secrets = ("sk-ant-" + "Q" * 30, "ghp_" + "Q" * 34, "AKIA" + "Q" * 16, "xoxb-" + "Q" * 20 + "-" + "Q" * 12,
+                   "eyJ" + "Q" * 12 + ".eyJ" + "Q" * 12 + "." + "Q" * 12)
+        shrunk = 0
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 80):
+            for _ in range(8000):
+                parts = []
+                for _ in range(rng.randint(0, 40)):
+                    parts.append(rng.choice(words) if rng.random() < 0.6 else rng.choice(glue) + rng.choice(secrets))
+                    parts.append(rng.choice((" ", " ", "\n", "  ")))
+                text = "".join(parts)
+                limit = rng.choice((64, 100, 160))
+                out = trace._prep(text, limit, {})[0]
+                shrunk += len(redact.redact(text, {})) < len(text)
+                self.assertNotIn("Q", out, (text, limit, out))
+        self.assertGreater(shrunk, 4000)
+
+    def test_long_text_still_keeps_what_the_limit_allows(self) -> None:
+        from sdlc_guard import trace
+
+        for text in ("x" * 100_000, "word " * 40_000, "é" * 30_000):
+            out, truncated, size = trace._prep(text, 512, {})
+            self.assertTrue(truncated)
+            self.assertEqual(size, len(text.encode("utf-8")))
+            self.assertTrue(out.startswith(text[:170]), out[:40])
+            kept = len(out.split("\n...[truncated", 1)[0].encode("utf-8"))
+            self.assertEqual(kept, 512)
+
+    def test_short_text_is_untouched(self) -> None:
+        from sdlc_guard import trace
+
+        self.assertEqual(trace._prep("hello world", 512, {}), ("hello world", False, 11))
+
+
 HOOK = ROOT / "scripts" / "sdlc_hook.py"
 DRIVER = (
     "import importlib.util, json, sys\n"

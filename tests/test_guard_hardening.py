@@ -1825,9 +1825,11 @@ class TestHookDeadline(unittest.TestCase):
         argv = json.loads(out)
         self.assertEqual(argv[1], "-I")
         self.assertEqual(argv[2:], [str(HOOK), "pretooluse-worker", "--platform", "codex"])
-        echo = "import json, sys; d = sys.stdin.buffer.read().decode(); print(json.dumps({'code': 2, 'stdout': '', 'stderr': d}), flush=True)"
-        result, _ = self._supervise(echo, payload='{"tool_name": "Bash", "x": "é"}')
-        self.assertEqual(result.stderr, '{"tool_name": "Bash", "x": "é"}')
+        # The worker answers with the ASCII form of what it received, so no console encoding is involved on any system.
+        echo = "import json, sys; d = sys.stdin.buffer.read().decode('utf-8'); print(json.dumps({'code': 2, 'stdout': '', 'stderr': ascii(d)}), flush=True)"
+        payload = '{"tool_name": "Bash", "x": "\u00e9 \u0e17\u0e14"}'
+        result, _ = self._supervise(echo, payload=payload)
+        self.assertEqual(result.stderr, ascii(payload), (result.returncode, result.stdout, result.stderr))
 
     def test_the_deadline_is_below_every_host_timeout(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts"))

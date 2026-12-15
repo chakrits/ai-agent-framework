@@ -250,6 +250,8 @@ OVERSIZE_REASON = (
 )
 _OP_MARK = "\x01"
 _OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>[|!]?|>[|!]?|<>|<)(.*)$")
+_TRAILING_DIGITS = re.compile(r"\d*")
+_DUP_TARGET = re.compile(r"\d+|-")
 
 
 def _mark_redirects(segment: str, family: str) -> str:
@@ -309,9 +311,9 @@ def _mark_redirects(segment: str, family: str) -> str:
             elif nxt == ">":
                 j += 1  # '<>' opens the file for reading and writing
             tail = "".join(out[-24:])  # a descriptor number or '&' / '*' right before the operator is part of it
-            digits = re.search(r"\d+$", tail)
-            numbered = digits is not None and (
-                (digits.start() > 0 and tail[digits.start() - 1].isspace()) or (digits.start() == 0 and len(out) <= 24)
+            run = _TRAILING_DIGITS.match(tail[::-1]).end()  # read from the end: linear, however long a number is
+            numbered = run > 0 and (
+                (run < len(tail) and tail[len(tail) - run - 1].isspace()) or (run == len(tail) and len(out) <= 24)
             )
             attached = numbered or tail[-1:] in {"&", "*"}
             if out and not attached and not tail[-1:].isspace():
@@ -320,10 +322,10 @@ def _mark_redirects(segment: str, family: str) -> str:
             if j < n and segment[j] == "&":
                 out.append("&")
                 j += 1
-                dup = re.match(r"\d+|-", segment[j:])
+                dup = _DUP_TARGET.match(segment, j)  # in place: slicing would copy the rest of the text each time
                 if dup:  # '>&2' and '<&-' stay together so the number is not read as the next redirect's descriptor
                     out.append(dup.group(0))
-                    j += dup.end()
+                    j = dup.end()
             out.append(" ")
             i = j
             continue

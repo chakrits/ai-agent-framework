@@ -962,6 +962,27 @@ class TestAnalysisBudgets(unittest.TestCase):
                         self.assertIn(f"({used - 1})", denied.reason)
                         self.assertNotIn(command, denied.reason)
 
+    def test_retained_bytes_match_an_independent_count(self) -> None:
+        # "echo ab": the saved words (4 + 2 bytes) and the path token (2); each Thai letter is 3 bytes in UTF-8.
+        self.assertEqual(commands.analyze("echo ab", "posix").usage["bytes"], 8)
+        self.assertEqual(commands.analyze("echo \u0e17\u0e14", "posix").usage["bytes"], 16)
+
+    def test_event_paths_count_with_the_command_paths(self) -> None:
+        # "cat a b" has three path tokens; one more from the event's own path field is over a limit of three.
+        event = {"tool_name": "Bash", "cwd": "/r", "tool_input": {"command": "cat a b"}}
+        extra = {"tool_name": "Bash", "cwd": "/r", "tool_input": {"command": "cat a b", "file_path": "c"}}
+        with mock.patch.object(guard, "MAX_PATH_CHECKS", len(commands.analyze("cat a b", "posix").path_tokens)):
+            self.assertTrue(guard.decide(guard.parse_event(event), POLICY, {}, "/r", False, lambda _r: False).allowed)
+            self.assertFalse(guard.decide(guard.parse_event(extra), POLICY, {}, "/r", False, lambda _r: False).allowed)
+
+    def test_path_byte_cap_denies_for_both_roles(self) -> None:
+        for role in self.ROLES:
+            with self.subTest(role=role), mock.patch.object(commands, "MAX_RETAINED_BYTES", 20):
+                event = guard.parse_event(
+                    {"tool_name": "apply_patch", "cwd": "/r", "agent_type": role, "tool_input": {"command": "*** Add File: docs/" + "x" * 30 + "\n"}}
+                )
+                self.assertFalse(guard.decide(event, POLICY, {}, "/r", False, lambda _r: False).allowed)
+
     def test_usage_matches_an_independent_count(self) -> None:
         # Two passes (legacy and marker-aware) over two segments of two tokens each.
         usage = commands.analyze("echo a; echo b", "posix").usage
@@ -1051,6 +1072,199 @@ class TestAnalysisBudgets(unittest.TestCase):
                 decision = decide(command)
                 self.assertTrue(decision.allowed, decision.reason)
 
+
+
+OLD_MARK_REDIRECTS_SRC = r'''def _mark_redirects(segment: str, family: str) -> str:
+    """Mark and space out unquoted ``>``, ``>>``, ``>|``, ``>&`` and ``<`` so a glued redirect (``echo x>file``)
+    tokenizes like a spaced one. Only operators outside quotes and escapes get the marker, so a quoted or escaped
+    ``>`` stays an ordinary argument. ``2>``, ``&>``, ``>&1``, process substitution and ``<<`` here-documents are
+    kept as written."""
+    segment = segment.replace(_OP_MARK, "\ufffd")
+    escape = {"posix": "\\", "powershell": "`", "cmd": "^"}[family]
+    segment = segment.replace(escape + "\r\n", "").replace(escape + "\n", "")  # line continuation joins the words
+    quotes = {"'", '"'} if family != "cmd" else {'"'}
+    out: list[str] = []
+    quote: str | None = None
+    n = len(segment)
+    i = 0
+    while i < n:
+        ch = segment[i]
+        if ch == escape and quote != "'" and i + 1 < n:
+            out.append(ch + segment[i + 1])
+            i += 2
+            continue
+        if quote:
+            if ch == quote[-1]:
+                quote = None
+            out.append(ch)
+            i += 1
+            continue
+        if family == "posix" and ch == "'" and out and out[-1][-1:] == "$":
+            quote = "$'"
+            out.append(ch)
+            i += 1
+            continue
+        if ch in quotes:
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        nxt = segment[i + 1] if i + 1 < n else ""
+        if ch == "<" and nxt in {"<", "("}:
+            if out and not out[-1][-1:].isspace():
+                out.append(" ")
+            while i < n and segment[i] == "<":
+                out.append("<")
+                i += 1
+            continue
+        if ch == ">" and nxt == "(":
+            out.append(">(")
+            i += 2
+            continue
+        if ch in "<>":
+            j = i + 1
+            if ch == ">":
+                while j < n and segment[j] == ">":
+                    j += 1
+                if j < n and segment[j] in "|!":
+                    j += 1
+            elif nxt == ">":
+                j += 1  # '<>' opens the file for reading and writing
+            tail = "".join(out[-24:])  # a descriptor number or '&' / '*' right before the operator is part of it
+            digits = re.search(r"\d+$", tail)
+            numbered = digits is not None and (
+                (digits.start() > 0 and tail[digits.start() - 1].isspace()) or (digits.start() == 0 and len(out) <= 24)
+            )
+            attached = numbered or tail[-1:] in {"&", "*"}
+            if out and not attached and not tail[-1:].isspace():
+                out.append(" ")
+            out.append(_OP_MARK + segment[i:j])
+            if j < n and segment[j] == "&":
+                out.append("&")
+                j += 1
+                dup = re.match(r"\d+|-", segment[j:])
+                if dup:  # '>&2' and '<&-' stay together so the number is not read as the next redirect's descriptor
+                    out.append(dup.group(0))
+                    j += dup.end()
+            out.append(" ")
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+'''
+
+
+class TestBoundedRedirectMarking(unittest.TestCase):
+    """PLAN-016 A7: marking redirects does work proportional to the text and marks exactly what it did before."""
+
+    ATOMS = (">", ">>", ">&", ">|", "<", "<>", "<<", "<(", ">(", "1", "12", "2", " ", "a", "ab", "'", '"', "\\", "$", "&", "*", "-", "٣", "\n")
+
+    def _old(self):
+        namespace = dict(vars(commands))
+        exec(OLD_MARK_REDIRECTS_SRC, namespace)
+        return namespace["_mark_redirects"]
+
+    def test_marking_is_unchanged_for_generated_text(self) -> None:
+        old, rng = self._old(), random.Random(16)
+        for family in ("posix", "powershell", "cmd"):
+            for _ in range(8000):
+                text = "".join(rng.choice(self.ATOMS) for _ in range(rng.randint(0, 12)))
+                self.assertEqual(commands._mark_redirects(text, family), old(text, family), repr(text))
+
+    def test_marking_is_unchanged_around_long_runs_of_numbers(self) -> None:
+        old = self._old()
+        for family in ("posix", "powershell", "cmd"):
+            for text in (
+                "1" * 30 + ">a", "x" + "1" * 30 + ">a", "a " + "1" * 30 + ">a", "1" * 23 + ">a", "1" * 24 + ">a", "1" * 25 + ">a",
+                " ".join(["1"] * 30) + ">a", "x " * 12 + "1>a", "x " * 13 + "1>a", "1>a", " 1>a", "&" + "1" * 30 + ">a",
+            ):
+                self.assertEqual(commands._mark_redirects(text, family), old(text, family), repr(text))
+
+    def test_long_numbers_around_redirects_take_linear_time(self) -> None:
+        shapes = (
+            lambda n: "echo >&" + "1" * n + " " + ">a" * 8,
+            lambda n: "echo >&" + "1" * n + "x" + ">a" * 8,
+            lambda n: "echo 2" + "1" * n + " >a" * 8,
+            lambda n: ">&1 " * (n // 4),
+        )
+        for index, shape in enumerate(shapes):
+            for n in (20_000, 160_000):
+                with self.subTest(shape=index, n=n):
+                    start = time.perf_counter()
+                    commands._mark_redirects(shape(n), "posix")
+                    self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_the_whole_hook_answers_quickly_for_the_long_number_shape(self) -> None:
+        for command in ("echo >&" + "1" * 200_000 + " " + ">a" * 8, ">&1 " * 60_000):
+            start = time.perf_counter()
+            decision = decide(command)
+            self.assertLess(time.perf_counter() - start, 5.0)
+            self.assertIsInstance(decision.allowed, bool)
+
+
+class TestLineBreakPaths(unittest.TestCase):
+    """PLAN-016 A7: a path with a line break is matched as one word, in time proportional to its length."""
+
+    def test_long_path_with_a_line_break_is_judged_quickly(self) -> None:
+        for n in (4_000, 32_000):
+            for command in ("cat '" + "secrets/" * n + "\nz'", "git push --force; cat '" + "secrets/" * n + "\nz'"):
+                with self.subTest(n=n, force="force" in command):
+                    start = time.perf_counter()
+                    decision = decide(command)
+                    self.assertLess(time.perf_counter() - start, 3.0)
+                    self.assertFalse(decision.allowed)
+
+    def test_many_tokens_just_under_the_length_limit_are_judged_quickly(self) -> None:
+        # The worst case that is still matched exactly: as many words as the command limit allows, each at the limit.
+        size = guard.MAX_PATH_CHARS - 10
+        words = ["'" + "secrets/" * ((size - 8) // 8) + f"\nz{i}'" for i in range(commands.MAX_ANALYZED_CHARS // (size + 6))]
+        command = "cat " + " ".join(words)
+        self.assertLessEqual(len(command), commands.MAX_ANALYZED_CHARS)
+        start = time.perf_counter()
+        decide(command)
+        self.assertLess(time.perf_counter() - start, 3.0)
+
+    LONG = "d/" * 2100  # over MAX_PATH_CHARS
+
+    def test_a_long_path_with_a_line_break_does_not_hide_a_protected_or_secret_path(self) -> None:
+        self.assertFalse(decide(f"cat 'secrets/{self.LONG}\nb'").allowed)
+        self.assertFalse(decide_write(f"scripts/sdlc_guard/{self.LONG}\nb.py").allowed)
+
+    def test_a_long_path_with_a_line_break_never_earns_an_allow(self) -> None:
+        self.assertTrue(decide_write("work/INT-1/REVIEW.md", "code-reviewer-agent").allowed)
+        self.assertFalse(guard._allowed_by("work/INT-1/REVIEW.md\n" + "x" * 5000, ["work/**"]))
+        self.assertTrue(guard._allowed_by("work/INT-1/REVIEW.md", ["work/**"]))
+
+    def test_no_glob_is_ever_matched_against_a_long_path_with_a_line_break(self) -> None:
+        seen: list = []
+        real = paths.matches
+
+        def spy(path, patterns):
+            seen.append(path)
+            return real(path, patterns)
+
+        route = {"allowed_write_globs": ["docs/**"], "approval_ref": "x", "stage": "build"}
+        for active in (route, {**route, "stage": "plan"}, None):
+            with mock.patch.object(paths, "matches", spy), mock.patch.object(guard.route_state, "load", lambda _root: active):
+                for role in ("main", DEV, "code-reviewer-agent", "qa-function-agent"):
+                    for text in (f"{self.LONG}\nb", f"docs/{self.LONG}\nb", f"secrets/{self.LONG}\nb", f"tests/{self.LONG}\nb"):
+                        decide_write(text, role)
+                        decide(f"cat '{text}'", role)
+                        decide(f"echo x > '{text}'", role)
+        self.assertGreater(len(seen), 100)
+        self.assertEqual([p for p in seen if len(p) > guard.MAX_PATH_CHARS and "\n" in p], [])
+
+    def test_shorter_paths_with_a_line_break_are_matched_exactly_as_before(self) -> None:
+        short = "x/secrets/a\nb"
+        self.assertEqual(guard._flat(short), short)
+        self.assertEqual(guard._flat("a\n" * 3000), "a\x00" * 3000)
+        self.assertEqual(guard._allowed_by("work/a\nb", ["work/*"]), paths.matches("work/a\nb", ["work/*"]))
+
+    def test_multi_line_messages_and_ordinary_paths_keep_their_verdicts(self) -> None:
+        for command in ('git commit -m "fix: a\n\nbody line one\nbody line two"', "echo 'a\nb' > notes.txt", "cat docs/a.md"):
+            with self.subTest(command=command[:30]):
+                self.assertTrue(decide(command).allowed)
 
 
 class TestLinearRedaction(unittest.TestCase):

@@ -84,6 +84,26 @@ def _bounded(reasons: list[str]) -> list[str]:
     return [r if len(r) <= MAX_REASON_CHARS else r[:MAX_REASON_CHARS] + " (truncated)" for r in reasons[:MAX_REPORTED_REASONS]]
 
 
+def _long_with_line_break(path: str) -> bool:
+    return len(path) > MAX_PATH_CHARS and "\n" in path
+
+
+def _flat(path: str) -> str:
+    """A long path with a line break, as one word: ``.`` in a glob stops at a line break, and a glob that fails
+    there is slow in proportion to the square of the length. Shorter paths are matched exactly as they were."""
+    return path.replace("\n", "\x00") if _long_with_line_break(path) else path
+
+
+def _hits(path: str, globs: Any) -> bool:
+    """Whether a path matches globs that DENY it (flattening can only make a path match more)."""
+    return paths.matches(_flat(path), globs)
+
+
+def _allowed_by(path: str, globs: Any) -> bool:
+    """Whether a path matches globs that ALLOW it. A long path with a line break is never allowed by a glob."""
+    return not _long_with_line_break(path) and paths.matches(path, globs)
+
+
 def _command_text(value: Any) -> str | None:
     if isinstance(value, str):
         return value
@@ -226,15 +246,15 @@ def decide(
         rel, abs_path = paths.to_repo_relative(raw_path, repo_root=repo_root, cwd=cwd, windows_host=windows_host)
         shown = rel if rel is not None else abs_path
         candidates = [c for c in (rel, abs_path) if c]
-        if any(paths.matches(c, policy["secret_globs"]) for c in candidates) and not paths.matches(
+        if any(_hits(c, policy["secret_globs"]) for c in candidates) and not _allowed_by(
             shown, policy.get("secret_allow_globs", [])
         ):
             reasons.append(f"Access to sensitive secret path is denied: {shown}")
-        if write and rel is not None and paths.matches(rel, [".sdlc/active-route.json"]) and not route_human_override:
+        if write and rel is not None and _hits(rel, [".sdlc/active-route.json"]) and not route_human_override:
             reasons.append(f"Active route file .sdlc/active-route.json cannot be edited via agent tools: {shown}")
         if write and plan_stage_blocked and not route_human_override:
             plan_allow = policy.get("plan_stage_allow_globs", [])
-            if rel is None or not paths.matches(rel, plan_allow):
+            if rel is None or not _allowed_by(rel, plan_allow):
                 if active_route.get("stage") == "plan" and not active_route.get("approval_ref"):
                     msg = (
                         f"Active route {active_route.get('work_id')} is in stage=plan without approval_ref; "
@@ -250,7 +270,7 @@ def decide(
                 reasons.append(msg)
         elif write and active_route is None:
             plan_allow = policy.get("plan_stage_allow_globs", [])
-            unapproved_target = rel is None or not paths.matches(rel, plan_allow)
+            unapproved_target = rel is None or not _allowed_by(rel, plan_allow)
             if unapproved_target and not route_human_override:
                 if unrouted_mode == "enforce":
                     reasons.append(
@@ -260,7 +280,7 @@ def decide(
                     warnings.append(f"Writing outside planning paths without .sdlc/active-route.json: {shown}")
         if write and active_route and not route_human_override:
             route_allow = active_route.get("allowed_write_globs") or []
-            if route_allow and (rel is None or not paths.matches(rel, route_allow)):
+            if route_allow and (rel is None or not _allowed_by(rel, route_allow)):
                 reasons.append(
                     f"Active route {active_route.get('work_id')} restricts writes to allowed_write_globs; denied: {shown}"
                 )
@@ -271,22 +291,22 @@ def decide(
             protected_override = bool(role_rules.get("human_override_env")) and human_override
             allow_globs = role_rules.get("write_allow_globs")
             if allow_globs is not None and not human_override:
-                if rel is None or not paths.matches(rel, allow_globs):
+                if rel is None or not _allowed_by(rel, allow_globs):
                     reasons.append(f"{role} can only write to its role-scoped paths; denied write to: {shown}")
             if rel is not None:
                 if (
                     role_rules.get("deny_protected_writes")
-                    and paths.matches(rel, policy["protected_globs"])
-                    and not paths.matches(rel, role_rules.get("protected_writes_except", []))
+                    and _hits(rel, policy["protected_globs"])
+                    and not _allowed_by(rel, role_rules.get("protected_writes_except", []))
                     and not protected_override
                 ):
                     reasons.append(f"{role} cannot modify protected governance/contract path: {rel}")
-                if paths.matches(rel, role_rules.get("ci_gate_globs", [])):
+                if _hits(rel, role_rules.get("ci_gate_globs", [])):
                     reasons.append(f"{role} cannot modify CI gate / validator scripts: {rel} (Framework Change route)")
-                if paths.matches(rel, role_rules.get("qa_artifact_globs", [])):
+                if _hits(rel, role_rules.get("qa_artifact_globs", [])):
                     reasons.append(f"Test oracle integrity rule forbids {role} from altering QA test specs: {rel}")
                 mode = role_rules.get("test_code_mode", "off")
-                if paths.matches(rel, role_rules.get("test_code_globs", [])) and (
+                if _hits(rel, role_rules.get("test_code_globs", [])) and (
                     mode == "all" or (mode == "tracked" and tracked_for(abs_path)(rel))
                 ):
                     reasons.append(

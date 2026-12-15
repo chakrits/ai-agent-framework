@@ -153,3 +153,11 @@ PY
 - ตัดสินหยุดแก้โค้ดหลังรีวิวรอบสาม (code approve; security Guard approve; security Redaction `changes_requested` ที่ Medium สองข้อ: R-M1r ใหม่หลัง A9, R-M2r มีมาก่อน) แล้วบันทึกเป็น residual ในแผนและ digest
 - เตรียมแล้ว (ยังไม่ commit): [Change Digest](2026-12-15-plan-016-guard-hardening-followup-digest.md) พร้อมตาราง D1–D18, [trace summary](plan-016-trace.md) (session ไม่ได้ผูก work item จึงเป็นตัวเลขของ session ทั้งหมด), [postmortem](2026-12-15-plan-016-postmortem.md)
 - ยังขาด: ผล CI (Python 3.10/3.12 และ Ubuntu/macOS/Windows หลัง push และเปิด PR), commit ของเอกสาร (ต้องให้ maintainer ยืนยัน), ตัดสินเรื่อง push และ Gate 3
+
+## CI และ A10 (2026-12-15)
+
+- push branch และเปิด PR #52 แล้ว CI รอบแรกล้ม 5 จาก 6 job: เทสต์วัดเวลาที่แคบเกินสำหรับ runner ช้า, เทสต์ที่ส่ง payload ผ่านบรรทัดคำสั่ง (Windows จำกัด 32 KB), และ guard บน Windows py3.10 ที่ `os.path.realpath` ปฏิเสธ path ยาวราว 32,000 ตัวอักษร
+- A10 (3 commit: `903ea41`, `55a8e14`, `9ddfff5`) แก้ guard หนึ่งจุด (ข้ามการตามลิงก์เมื่อระบบปฏิเสธ resolve path ยาวเกิน; NUL ยัง raise) ที่เหลือเป็นเทสต์ แล้ว push แล้ว
+- **CI รอบที่สี่ (run 49583829444, commit `9ddfff5`) ผ่านครบ 6 job:** Ubuntu, macOS, Windows × Python 3.10, 3.12 (macOS ถูก runner ยกเลิกหนึ่งครั้งแล้วรันใหม่ผ่าน)
+- ยังไม่ได้วัด: การปิด process tree บน Windows (`taskkill`), พฤติกรรม timeout จริงของ Codex และ Antigravity
+- ขั้นถัดไป: maintainer ตัดสิน Gate 3 และรับ residual ที่ระบุใน digest แล้ว merge (ผมไม่ merge)

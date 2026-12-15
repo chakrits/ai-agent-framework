@@ -117,6 +117,7 @@ Each is one commit with its own failing test first, and can be reverted on its o
 | A7 | R10, R11, R15 per D15, T1 | `commands.py`, `guard.py` |
 | A8 | R12, R13 per D16, T1 | `redact.py`, `trace.py` |
 | A9 | findings of the first independent reviews (amendment below) | `guard.py`, `sdlc_hook.py`, `redact.py`, `trace.py` |
+| A10 | failures of the first CI runs on the pull request (amendment below) | `guard.py`, tests |
 
 A6 to A8 are approved with revision 8. If D12 is (b) the order of A6 and A7 swaps.
 
@@ -134,9 +135,11 @@ A6 to A8 are approved with revision 8. If D12 is (b) the order of A6 and A7 swap
 
 **Amendment 2026-12-15 21:15:23 +07 (A9).** The first independent code and security reviews of `d113b8e` returned `changes_requested` (no Critical or High). A9 was not in the approved text; the maintainer asked for it in chat. Commit `e113415`, not pushed. It closes the reviewers' Medium findings G-M1 (a deny-to-allow counterexample introduced by A7), R-M1, R-M2 and the Major F1 in the code review (a partial secret kept at the cut), and the Low findings F2/G-L1 (the checking process ends itself in the kernel, POSIX), G-L4 (the deny is written before the process tree is ended) and F5 (end-to-end deadline tests). The maintainer decided F4: **no usable verdict from the checking process is a deny whatever `SDLC_GUARD_FAIL_OPEN` says**; an internal error the checking process reports itself still follows that variable. A9 changes verdicts in two ways: a path over 4096 characters that ends in a line break is denied as at baseline, and a missing verdict is a deny under fail-open. Findings are named by ID (D8). Not fixed in A9, listed as residual: a secret with spaces under a key name outside the list, partial environment secrets shorter than 4 characters, a token run of 4096 characters or more with no dash or dot, the missing self-ending process on Windows, the payload read being outside the deadline, and `--check-path` and `--check-cmd` having no deadline. A second round of independent reviews is required on the exact candidate.
 
+**Amendment 2026-12-15 (A10, CI).** The first CI run on the pull request (D17) failed on five of six jobs. A10 is three commits, `903ea41`, `55a8e14` and `9ddfff5`, applied by the maintainer and pushed. One change is in the guard: when the system refuses to resolve a path of about 32,000 characters or more (Windows with Python 3.10), the guard no longer raises; no such path exists, so no link is followed and the other checks decide. A NUL in a path still raises. It was present at baseline. The rest is tests: timing bounds of 3 s on slow runners became 8 s (the old routine took 45 s, the deadline is 12 s); a 100 KB payload no longer goes through the command line, which Windows limits to 32 KB; two tests no longer depend on the console encoding or on how the system handles a NUL. Findings are not involved. The fourth run (run 49583829444, commit `9ddfff5`) passed on all six jobs: Ubuntu, macOS and Windows with Python 3.10 and 3.12; the macOS jobs were cancelled once by the runner service and ran again.
+
 **Note 2026-12-15 (D17).** The maintainer chose to get the Python 3.10 and 3.12 results from the CI run when the branch is pushed and the pull request is opened, not from a local run first. Until then they are unmeasured.
 
-**Open from this work:** Windows (process-tree end) and Python 3.10 and 3.12 are not measured; the host timeout behaviour of Codex and Antigravity is unprobed and counted as fail-open. Reading the payload is not under the deadline. Residuals of A8 are in the private record.
+**Open from this work:** the test suite passes in CI on Ubuntu, macOS and Windows with Python 3.10 and 3.12 (run 49583829444, commit `9ddfff5`); the Windows process-tree end is not measured, and the host timeout behaviour of Codex and Antigravity is unprobed and counted as fail-open. Reading the payload is not under the deadline. Residuals of A8 are in the private record.
 
 Paths are under `scripts/`; tests go in `tests/test_guard_properties.py` and `tests/test_guard_hardening.py`. If P0 changes the severity or order, return to Gate 2.
 

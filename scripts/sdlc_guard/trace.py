@@ -121,7 +121,8 @@ def _pre_cut(s: str, keep: int) -> str:
 
     The start of a secret cut off from its end can pass redaction. If redaction then shrinks the text, that start
     lands inside what is stored. So when the cut is not at the end of a token, it moves back to the end of the last
-    one, by at most ``_PRE_CUT_SLACK`` bytes; the caller keeps ``keep - _PRE_CUT_SLACK`` bytes at least. A token is a
+    one (what a cut leaves open at the end that is not a token, such as a quote or a password, is for
+    ``redact(cut=True)``), by at most ``_PRE_CUT_SLACK`` bytes; the caller keeps ``keep - _PRE_CUT_SLACK`` bytes at least. A token is a
     run of letters, digits and ``_.-``. Inside a run that long, the cut goes after the last ``-`` or ``.``, because a
     token starts after a character that is not a letter, digit or ``_``; with none, the run is one word, and a
     secret that starts it has at least that many characters and is redacted whole.
@@ -144,7 +145,8 @@ def _prep(text: Any, limit: int, env: Mapping[str, str]) -> tuple[str, bool, int
     """Cut at a word break (with slack) -> redact -> truncate. Returns (text, truncated, original_bytes)."""
     s = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
     size = len(s.encode("utf-8", errors="replace"))
-    cleaned = redact.redact(_pre_cut(s, limit + _PRE_CUT_SLACK), env)
+    pre = _pre_cut(s, limit + _PRE_CUT_SLACK)
+    cleaned = redact.redact(pre, env, cut=pre != s)
     out, _, _ = redact.truncate(cleaned, limit)
     return out, size > limit, size
 

@@ -41,6 +41,14 @@ _KEY_VALUE = re.compile(
 _BEARER = re.compile(r"(?i)(authorization\s*:\s*(?:bearer|basic|token)\s+)[^\s'\"]+")
 # Anchored on "://": a pattern that starts at the scheme retries from every letter of a long word.
 _URL_CREDENTIALS = re.compile(r"(://[^\s:/@'\"]+:)([^\s@/'\"]+)(@)")
+# Only for text that was cut short (see ``redact(cut=True)``): a quote or a password that the cut left open runs to the end.
+_QUOTE_OPEN = re.compile(
+    r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)s?\b"
+    r"(\s*[:=]\s*)(\"[^\"]*|'[^']*)\Z"
+)
+_URL_CREDENTIALS_OPEN = re.compile(r"(://[^\s:/@'\"]+:)([^\s@/'\"]+)\Z")
+_TOKEN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+_MIN_PARTIAL_SECRET = 4
 _SCHEME_CHAR = re.compile(r"(?i)[a-z0-9+.-]")
 _SCHEME_LETTER = re.compile(r"(?i)[a-z]")
 _SECRET_ENV_NAME = re.compile(r"(?i)(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential|auth)")
@@ -61,15 +69,51 @@ def _url_password(match: re.Match[str]) -> str:
     while at and _SCHEME_CHAR.match(text, at - 1):
         at -= 1
         if _SCHEME_LETTER.match(text, at):
-            return f"{match.group(1)}[REDACTED:url_password]{match.group(3)}"
+            return f"{match.group(1)}[REDACTED:url_password]{match.group(3) if match.re.groups > 2 else ''}"
     return match.group(0)
 
 
-def redact(text: str, env: Mapping[str, str] | None = None) -> str:
-    """Replace secrets with ``[REDACTED:<kind>]`` markers. Idempotent."""
+def _web_token_tail(text: str) -> str:
+    """Replace a web token that runs to the end of the text, whole or only its first parts, from its first "eyJ"."""
+    end = len(text)
+    while end and text[end - 1] in _TOKEN_CHARS:
+        end -= 1
+    run = text[end:]
+    at = run.find("eyJ")
+    while at != -1:
+        before = run[at - 1] if at else (text[end - 1] if end else "")
+        if before in ("", ".", "-") or not (before.isalnum() or before == "_"):
+            return text[: end + at] + "[REDACTED:jwt]"
+        at = run.find("eyJ", at + 1)
+    return text
+
+
+def _secret_tail(text: str, env: Mapping[str, str] | None) -> str:
+    """Replace the start of a secret from the environment that the text ends in."""
+    for name, value in (env or {}).items():
+        if not value or len(value) < _MIN_ENV_SECRET_LEN or not _SECRET_ENV_NAME.search(name):
+            continue
+        at = text.find(value[:_MIN_PARTIAL_SECRET], max(0, len(text) - len(value) + 1))
+        while at != -1:
+            if value.startswith(text[at:]):
+                return text[:at] + f"[REDACTED:env:{name}]"
+            at = text.find(value[:_MIN_PARTIAL_SECRET], at + 1)
+    return text
+
+
+def redact(text: str, env: Mapping[str, str] | None = None, *, cut: bool = False) -> str:
+    """Replace secrets with ``[REDACTED:<kind>]`` markers. Idempotent.
+
+    ``cut`` says the text was cut short, so what it ends in may be the start of a secret whose end is missing: an open
+    quote or password and the first parts of a web token or of an environment secret are replaced up to the end.
+    """
     if not text:
         return text
     out = _PRIVATE_KEY_BLOCK.sub("[REDACTED:private_key]", text)
+    if cut:
+        out = _QUOTE_OPEN.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED:{m.group(1).lower()}]", out)
+        out = _URL_CREDENTIALS_OPEN.sub(_url_password, out)
+        out = _web_token_tail(_secret_tail(out, env))
     for name, rx in TOKEN_PATTERNS:
         keep = r"\g<keep>" if "keep" in rx.groupindex else ""
         out = rx.sub(f"{keep}[REDACTED:{name}]", out)

@@ -1225,6 +1225,32 @@ class TestLineBreakPaths(unittest.TestCase):
         decide(command)
         self.assertLess(time.perf_counter() - start, 3.0)
 
+    def test_a_long_path_ending_in_a_line_break_is_still_matched_by_deny_globs(self) -> None:
+        for glob, path in (
+            ("scripts/*.py", "scripts/" + "b" * 5000 + ".py\n"),
+            ("scripts/validate-*.py", "scripts/validate-" + "b" * 5000 + ".py\n"),
+            ("**/test_*.py", "x/test_" + "b" * 5000 + ".py\n"),
+            ("**/test-report*.md", "x/test-report" + "b" * 5000 + ".md\n"),
+        ):
+            with self.subTest(glob=glob):
+                self.assertTrue(paths.matches(path, [glob]))
+                self.assertTrue(guard._hits(path, [glob]))
+
+    def test_flattening_never_loses_a_match(self) -> None:
+        rng = random.Random(9101)
+        atoms = ("a", "b", "/", "\n", ".py", "test_", "scripts/", "x", ".md", "-", "validate-")
+        globs = ("scripts/*.py", "**/test_*.py", "**/secrets/**", "*.md", "scripts/validate-*.py", "a/**", "**/x*", "docs/*/*.md")
+        lost = matched = 0
+        with mock.patch.object(guard, "MAX_PATH_CHARS", 12):
+            for _ in range(30_000):
+                path = "".join(rng.choice(atoms) for _ in range(rng.randint(0, 14)))
+                for glob in globs:
+                    if paths.matches(path, [glob]):
+                        matched += 1
+                        lost += not guard._hits(path, [glob])
+        self.assertEqual(lost, 0)
+        self.assertGreater(matched, 3000)
+
     LONG = "d/" * 2100  # over MAX_PATH_CHARS
 
     def test_a_long_path_with_a_line_break_does_not_hide_a_protected_or_secret_path(self) -> None:
@@ -1258,7 +1284,8 @@ class TestLineBreakPaths(unittest.TestCase):
     def test_shorter_paths_with_a_line_break_are_matched_exactly_as_before(self) -> None:
         short = "x/secrets/a\nb"
         self.assertEqual(guard._flat(short), short)
-        self.assertEqual(guard._flat("a\n" * 3000), "a\x00" * 3000)
+        self.assertEqual(guard._flat("a\n" * 3000), "a\x00" * 2999 + "a\n")  # the last line break stays (a glob's "$")
+        self.assertEqual(guard._flat("a\n" * 3000 + "b"), "a\x00" * 3000 + "b")
         self.assertEqual(guard._allowed_by("work/a\nb", ["work/*"]), paths.matches("work/a\nb", ["work/*"]))
 
     def test_multi_line_messages_and_ordinary_paths_keep_their_verdicts(self) -> None:
@@ -1444,6 +1471,102 @@ class TestPreparedTextCut(unittest.TestCase):
                 self.assertNotIn("Q", out, (text, limit, out))
         self.assertGreater(shrunk, 4000)
 
+    def _shifted(self, target: str, offset: int, run: str = " ") -> str:
+        """A shrinking block, then padding, then ``target`` placed so that the pre-redaction cut falls ``offset`` in."""
+        from sdlc_guard import trace
+
+        block = KEY_BEGIN + "\n" + "A" * 200 + "\n" + KEY_END + "\n"
+        cut = 300 + trace._PRE_CUT_SLACK
+        gap = max(0, cut - len(block) - offset)
+        return block + (run * gap)[:gap] + target
+
+    def test_a_cut_inside_a_quoted_value_with_spaces_stores_none_of_it(self) -> None:
+        from sdlc_guard import trace
+
+        target = '  password="correct horse battery staple" tail'
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 80):
+            for offset in range(0, len(target)):
+                with self.subTest(offset=offset):
+                    out = trace._prep(self._shifted(target, offset), 300, {})[0]
+                    for word in ("correct", "horse", "battery", "staple"):
+                        self.assertNotIn(word, out)
+
+    def test_a_cut_inside_a_url_password_stores_none_of_it(self) -> None:
+        from sdlc_guard import trace
+
+        target = " https://deploy:Hunter2Pass+word123@host.example/x"
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 80):
+            for offset in range(0, len(target)):
+                with self.subTest(offset=offset):
+                    self.assertNotIn("Hunter", trace._prep(self._shifted(target, offset), 300, {})[0])
+
+    def test_a_cut_inside_a_web_token_stores_neither_its_header_nor_its_claims(self) -> None:
+        from sdlc_guard import trace
+
+        target = "-eyJ" + "H" * 20 + ".eyJ" + "P" * 20 + "." + "S" * 20
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 80):
+            for run in (" ", "x"):  # a run of token characters as long as the slack, and plain padding
+                for offset in range(0, len(target) + 1):
+                    with self.subTest(run=run, offset=offset):
+                        out = trace._prep(self._shifted(target, offset, run), 300, {})[0]
+                        for part in ("HHH", "PPP", "SSS"):
+                            self.assertNotIn(part, out)
+
+    def test_a_cut_inside_a_secret_from_the_environment_stores_none_of_it(self) -> None:
+        from sdlc_guard import trace
+
+        value = "correct horse battery staple"
+        target = " x " + value + " tail"
+        with mock.patch.object(trace, "_PRE_CUT_SLACK", 80):
+            for offset in range(0, len(target)):
+                with self.subTest(offset=offset):
+                    out = trace._prep(self._shifted(target, offset), 300, {"MY_SECRET": value})[0]
+                    for word in ("horse", "battery", "staple"):
+                        self.assertNotIn(word, out)
+
+    def test_redaction_of_a_text_that_was_not_cut_is_unchanged(self) -> None:
+        env = {"MY_SECRET": "correct horse battery"}
+        for text, uncut, cut in (
+            ('password="a b c', "password=[REDACTED:password] b c", "password=[REDACTED:password]"),
+            ("x https://u:pw+x", "x https://u:pw+x", "x https://u:[REDACTED:url_password]"),
+            ("eyJaaaaaaaaaaaa.eyJbbbbbbbbbbbb.", "eyJaaaaaaaaaaaa.eyJbbbbbbbbbbbb.", "[REDACTED:jwt]"),
+            ("MY_SECRET=correct hor", "MY_SECRET=correct hor", "MY_SECRET=[REDACTED:env:MY_SECRET]"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact.redact(text, env), uncut)
+                self.assertEqual(redact.redact(text, env, cut=False), uncut)
+                self.assertEqual(redact.redact(text, env, cut=True), cut)
+                self.assertEqual(redact.redact(cut, env, cut=True), cut)
+
+    def test_a_web_token_at_the_end_starts_only_at_a_word_boundary(self) -> None:
+        for text, want in (
+            ("abceyJxxxx", "abceyJxxxx"), ("_eyJxxxx", "_eyJxxxx"), ("\u00e9eyJxxxx", "\u00e9eyJxxxx"), ("1eyJxxxx", "1eyJxxxx"),
+            (" eyJxxxx", " [REDACTED:jwt]"), ("a.eyJxxxx", "a.[REDACTED:jwt]"), ("a-eyJxxxx", "a-[REDACTED:jwt]"),
+            ("eyJxxxx", "[REDACTED:jwt]"), ("aeyJ.eyJxx", "aeyJ.[REDACTED:jwt]"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact.redact(text, {}, cut=True), want)
+
+    def test_cut_redaction_work_grows_in_proportion_to_the_input(self) -> None:
+        cases = {
+            "token run": lambda n: "a" * n,
+            "web token starts": lambda n: "eyJ." * (n // 4),
+            "quotes": lambda n: 'password="' * (n // 10),
+            "urls": lambda n: "://u:p" * (n // 6),
+            "dots": lambda n: "." * n,
+        }
+        for name, make in cases.items():
+            with self.subTest(case=name):
+                timings = []
+                for size in (8_000, 64_000):
+                    text, best = make(size), float("inf")
+                    for _ in range(3):
+                        start = time.perf_counter()
+                        redact.redact(text, {"MY_SECRET": "x" * 64}, cut=True)
+                        best = min(best, time.perf_counter() - start)
+                    timings.append(best)
+                self.assertLess(timings[1], max(timings[0], 0.01) * 24, f"{name}: {timings}")
+
     def test_long_text_still_keeps_what_the_limit_allows(self) -> None:
         from sdlc_guard import trace
 
@@ -1540,12 +1663,112 @@ class TestHookDeadline(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(elapsed, 8.0)
 
-    def test_a_worker_without_a_verdict_is_an_internal_error(self) -> None:
-        for worker in ("pass", "print('not json', flush=True)", "import sys; sys.exit(7)", "print('[1]', flush=True)"):
-            for fail_open, code in (("", 2), ("1", 0)):
-                with self.subTest(worker=worker, fail_open=fail_open):
-                    result, _ = self._supervise(worker, fail_open=fail_open)
-                    self.assertEqual(result.returncode, code, result.stderr)
+    def test_a_worker_without_a_verdict_is_a_deny_whatever_fail_open_says(self) -> None:
+        for worker in ("pass", "print('not json', flush=True)", "import sys; sys.exit(7)", "print('[1]', flush=True)",
+                       "import os, signal; os.kill(os.getpid(), signal.SIGKILL)" if os.name != "nt" else "pass"):
+            for platform in ("claude", "antigravity"):
+                for fail_open in ("", "1"):
+                    with self.subTest(worker=worker[:24], platform=platform, fail_open=fail_open):
+                        result, _ = self._supervise(worker, platform, fail_open=fail_open)
+                        if platform == "antigravity":
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn('"deny"', result.stdout.lower())
+                        else:
+                            self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_a_worker_that_cannot_be_started_is_a_deny_whatever_fail_open_says(self) -> None:
+        cfg = json.dumps({"argv": ["/nonexistent/worker"], "payload": "{}", "seconds": 1.0, "platform": "claude"})
+        for fail_open in ("", "1"):
+            env = {**os.environ, "SDLC_GUARD_FAIL_OPEN": fail_open, "SDLC_TRACE_LEVEL": "off"}
+            result = subprocess.run([sys.executable, "-B", "-c", DRIVER, cfg], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(result.returncode, 2, (fail_open, result.stderr))
+
+    def test_a_verdict_that_reports_an_internal_error_still_follows_fail_open(self) -> None:
+        # Only a missing verdict is a deny always; an error the worker itself reports keeps its own rule.
+        worker = VERDICT % (0, "", "WARNING: sdlc guard error ignored (SDLC_GUARD_FAIL_OPEN=1): boom\n")
+        result, _ = self._supervise(worker, fail_open="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_deny_is_written_before_the_process_tree_is_ended(self) -> None:
+        for worker in ("import time; time.sleep(60)", "print('no verdict', flush=True)"):
+            driver = (
+                "import importlib.util, json, sys\n"
+                f"spec = importlib.util.spec_from_file_location('hook_under_test', {str(HOOK)!r})\n"
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                "seen = []\n"
+                "emit, end = m._emit, m._end_tree\n"
+                "m._emit = lambda v: (seen.append('emit'), emit(v))[1]\n"
+                "m._end_tree = lambda p: (seen.append('end'), end(p))[1]\n"
+                f"code = m._supervise([sys.executable, '-c', {worker!r}], b'{{}}', 1.0, 'claude')\n"
+                "sys.stderr.write(' '.join(seen) + '\\n'); sys.exit(code)\n"
+            )
+            with self.subTest(worker=worker[:20]):
+                run = subprocess.run([sys.executable, "-B", "-c", driver], capture_output=True, text=True, timeout=30,
+                                     env={**os.environ, "SDLC_TRACE_LEVEL": "off"})
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertTrue(run.stderr.rstrip().endswith("emit end"), run.stderr)
+
+    def test_a_deny_followed_by_a_stalled_trace_stays_a_deny(self) -> None:
+        worker = VERDICT % (2, "", "BLOCKED: x\n") + "import time; time.sleep(60)\n"
+        result, elapsed = self._supervise(worker, seconds=1.0)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("BLOCKED: x", result.stderr)
+        self.assertLess(elapsed, 8.0)
+
+    def test_a_large_payload_with_a_late_verdict_is_passed_on(self) -> None:
+        worker = "import sys, time; time.sleep(0.5); sys.stdin.buffer.read()\n" + VERDICT % (0, "", "")
+        result, elapsed = self._supervise(worker, seconds=6.0, payload=json.dumps({"x": "y" * 100_000}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(elapsed, 5.0)
+
+    @unittest.skipIf(os.name == "nt", "uses SIGALRM")
+    def test_a_worker_ends_itself_when_the_supervisor_cannot(self) -> None:
+        driver = (
+            "import importlib.util, os, sys\n"
+            f"spec = importlib.util.spec_from_file_location('hook_under_test', {str(HOOK)!r})\n"
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+            "def spin(*a, **k):\n"
+            "    while True:\n"
+            "        pass\n"
+            "m._decide = spin\n"
+            "sys.exit(m.cmd_pretooluse_worker('claude'))\n"
+        )
+        start = time.monotonic()
+        run = subprocess.run([sys.executable, "-B", "-c", driver], input=b"{}", capture_output=True, timeout=30,
+                             env={**os.environ, "SDLC_TRACE_LEVEL": "off", "SDLC_HOOK_TIME_LEFT": "1.0"})
+        self.assertEqual(run.returncode, -14, run.stderr)  # SIGALRM, not an exit the program chose
+        self.assertLess(time.monotonic() - start, 8.0)
+
+    def _copy_with_a_stalled_guard(self, deadline: str) -> str:
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        shutil.copytree(ROOT / "scripts", Path(root) / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        guard_py = Path(root) / "scripts" / "sdlc_guard" / "guard.py"
+        guard_py.write_text(guard_py.read_text() + "\n_real_decide = decide\n\n\ndef decide(*args, **kwargs):\n"
+                            "    import time\n    time.sleep(120)\n    return _real_decide(*args, **kwargs)\n")
+        hook_py = Path(root) / "scripts" / "sdlc_hook.py"
+        text = hook_py.read_text()
+        self.assertIn("HOOK_DEADLINE_SECONDS = 12.0", text)
+        hook_py.write_text(text.replace("HOOK_DEADLINE_SECONDS = 12.0", f"HOOK_DEADLINE_SECONDS = {deadline}"))
+        return str(hook_py)
+
+    def test_the_real_hook_denies_at_the_deadline_when_the_check_stalls(self) -> None:
+        hook = self._copy_with_a_stalled_guard("3.0")
+        payload = json.dumps({"tool_name": "Bash", "cwd": str(ROOT), "tool_input": {"command": "echo hi"}})
+        for platform, flag in (("claude", ""), ("antigravity", ""), ("claude", "1")):
+            with self.subTest(platform=platform, fail_open=flag):
+                env = {**os.environ, "SDLC_GUARD_FAIL_OPEN": flag, "SDLC_TRACE_LEVEL": "off", "SDLC_REPO_ROOT": str(ROOT)}
+                start = time.monotonic()
+                run = subprocess.run([sys.executable, "-I", hook, "pretooluse", "--platform", platform], input=payload,
+                                     capture_output=True, text=True, timeout=30, env=env)
+                elapsed = time.monotonic() - start
+                self.assertGreaterEqual(elapsed, 2.9)
+                self.assertLess(elapsed, 6.0)
+                if platform == "antigravity":
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn("deny", run.stdout.lower())
+                else:
+                    self.assertEqual(run.returncode, 2, run.stderr)
 
     def test_the_worker_is_started_isolated_and_gets_the_payload_unchanged(self) -> None:
         code = (

@@ -91,7 +91,11 @@ def _long_with_line_break(path: str) -> bool:
 def _flat(path: str) -> str:
     """A long path with a line break, as one word: ``.`` in a glob stops at a line break, and a glob that fails
     there is slow in proportion to the square of the length. Shorter paths are matched exactly as they were."""
-    return path.replace("\n", "\x00") if _long_with_line_break(path) else path
+    if not _long_with_line_break(path):
+        return path
+    # A glob ends in ``$``, which also matches before one last line break: that one stays, so nothing matched before is lost.
+    last = "\n" if path.endswith("\n") else ""
+    return path[: len(path) - len(last)].replace("\n", "\x00") + last
 
 
 def _hits(path: str, globs: Any) -> bool:

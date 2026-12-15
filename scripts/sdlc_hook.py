@@ -118,6 +118,8 @@ HOOK_DEADLINE_SECONDS = 12.0
 _TIME_LEFT_ENV = "SDLC_HOOK_TIME_LEFT"  # set by the supervisor for the checking process, never read from a user
 _VERDICT_LINE_MAX = 4 * 1024 * 1024
 _DEADLINE_MESSAGE = "BLOCKED: sdlc guard did not finish checking within {seconds:g} seconds, so the action was not allowed."
+_NO_VERDICT_MESSAGE = "BLOCKED: sdlc guard produced no verdict, so the action was not allowed."
+_WORKER_GRACE_SECONDS = 2  # past the deadline the checking process ends itself (POSIX), whatever the supervisor does
 
 
 class _PayloadTooLarge(Exception):
@@ -292,7 +294,7 @@ def _end_tree(proc: subprocess.Popen) -> None:
     """End the checking process and everything it started, without waiting for any of it."""
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False, timeout=3)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False, timeout=2)
         else:
             os.killpg(proc.pid, signal.SIGKILL)
     except Exception:  # noqa: BLE001 - the direct child is ended below in any case
@@ -327,8 +329,8 @@ def _supervise(argv: list[str], payload: bytes, seconds: float, platform: str, e
         proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=child_env, **options
         )
-    except Exception as exc:  # noqa: BLE001
-        return _fail_closed(exc, platform)
+    except Exception:  # noqa: BLE001
+        return _deny(_NO_VERDICT_MESSAGE, platform)
     box: dict[str, bytes] = {}
     answered = threading.Event()
 
@@ -354,13 +356,17 @@ def _supervise(argv: list[str], payload: bytes, seconds: float, platform: str, e
     for target in (feed, collect):
         threading.Thread(target=target, daemon=True).start()
     if not answered.wait(max(0.0, deadline - time.monotonic())):
+        code = _deny(_DEADLINE_MESSAGE.format(seconds=seconds), platform)
         _end_tree(proc)
-        return _deny(_DEADLINE_MESSAGE.format(seconds=seconds), platform)
+        return code
     try:
         verdict = _parse_verdict(box.get("line", b""))
-    except Exception as exc:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
+        # No usable verdict (the process died, or wrote nothing or something else): that is not an error the human chose
+        # to ignore, so SDLC_GUARD_FAIL_OPEN does not apply. The answer comes before the process tree is ended.
+        code = _deny(_NO_VERDICT_MESSAGE, platform)
         _end_tree(proc)
-        return _fail_closed(exc, platform)
+        return code
     code = _emit(verdict)
     try:
         proc.wait(timeout=max(0.0, deadline - time.monotonic()))
@@ -390,6 +396,9 @@ def cmd_pretooluse_worker(platform: str = "claude") -> int:
             left: float | None = float(os.environ.get(_TIME_LEFT_ENV, ""))
         except ValueError:
             left = None
+        if hasattr(signal, "alarm"):
+            # The default action of SIGALRM ends the process in the kernel, also inside a loop that never returns to Python.
+            signal.alarm(int((left if left is not None else HOOK_DEADLINE_SECONDS) + _WORKER_GRACE_SECONDS) + 1)
         raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
         if not raw.strip():
             raise ValueError("empty PreToolUse payload")

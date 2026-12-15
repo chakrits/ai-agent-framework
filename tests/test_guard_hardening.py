@@ -887,7 +887,7 @@ class TestWorktreeLookupBound(unittest.TestCase):
         ):
             decision = self._touch(names)
         self.assertFalse(decision.allowed)
-        self.assertEqual(self.calls, [10.0, 6.0, 2.0])
+        self.assertEqual(self.calls, [6.0, 2.0])
 
     def test_index_read_runs_no_command_configured_in_the_directory(self) -> None:
         marker = os.path.join(self.root, "ran")
@@ -903,7 +903,7 @@ class TestWorktreeLookupBound(unittest.TestCase):
 
     def test_root_index_read_shares_the_time_budget(self) -> None:
         clock = [1000.0]
-        for count, expected, allowed in ((2, [10.0, 6.0, 2.0], True), (3, [10.0, 6.0, 2.0], False)):
+        for count, expected, allowed in ((1, [6.0, 2.0], True), (2, [6.0, 2.0], False)):
             names = self._make(count)
             self.calls.clear()
             command = "touch tests/test_new.py " + " ".join(f".worktrees/{n}/tests/test_new.py" for n in names)
@@ -1117,6 +1117,197 @@ class TestLinearRedaction(unittest.TestCase):
                         best = min(best, time.perf_counter() - start)
                     timings.append(best)
                 self.assertLess(timings[1], max(timings[0], 0.005) * 24, f"{name}: {timings}")
+
+
+HOOK = ROOT / "scripts" / "sdlc_hook.py"
+DRIVER = (
+    "import importlib.util, json, sys\n"
+    f"spec = importlib.util.spec_from_file_location('hook_under_test', {str(HOOK)!r})\n"
+    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+    "cfg = json.loads(sys.argv[1])\n"
+    "sys.exit(m._supervise(cfg['argv'], cfg['payload'].encode(), cfg['seconds'], cfg['platform']))\n"
+)
+VERDICT = (
+    "import json, sys\n"
+    "sys.stdin.buffer.read()\n"
+    "print(json.dumps({'code': %d, 'stdout': %r, 'stderr': %r}), flush=True)\n"
+)
+
+
+class TestHookDeadline(unittest.TestCase):
+    """PLAN-016 A6: the hook returns its own deny by the deadline, whatever the checking process does."""
+
+    def _supervise(self, worker: str, platform: str = "claude", seconds: float = 1.0, fail_open: str = "", payload: str = "{}"):
+        cfg = json.dumps(
+            {"argv": [sys.executable, "-c", worker], "payload": payload, "seconds": seconds, "platform": platform}
+        )
+        env = {**os.environ, "SDLC_GUARD_FAIL_OPEN": fail_open, "SDLC_TRACE_LEVEL": "off"}
+        start = time.monotonic()
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", DRIVER, cfg], capture_output=True, text=True, env=env, timeout=30
+        )
+        return result, time.monotonic() - start
+
+    def test_a_worker_that_never_ends_gets_the_deny_on_every_adapter(self) -> None:
+        for platform in ("claude", "codex", "antigravity"):
+            for fail_open in ("", "1"):
+                with self.subTest(platform=platform, fail_open=fail_open):
+                    result, elapsed = self._supervise("import time; time.sleep(60)", platform, 1.0, fail_open)
+                    self.assertLess(elapsed, 8.0)
+                    if platform == "antigravity":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("deny", result.stdout)
+                        self.assertNotIn('"allow"', result.stdout)
+                    else:
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("BLOCKED", result.stderr)
+
+    def test_the_deny_does_not_wait_for_a_grandchild_holding_the_pipes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = os.path.join(tmp, "pid")
+            worker = (
+                "import subprocess, sys, time\n"
+                f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"open({pid_file!r}, 'w').write(str(p.pid))\n"
+                "time.sleep(60)\n"
+            )
+            result, elapsed = self._supervise(worker, seconds=1.5)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertLess(elapsed, 8.0)
+            with open(pid_file) as fh:
+                pid = int(fh.read())
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, 9)
+                self.fail("the process the worker started was left running")
+
+    def test_a_verdict_before_the_deadline_is_passed_through(self) -> None:
+        for platform, code, out, err in (("claude", 2, "", "BLOCKED: x\n"), ("claude", 0, "", ""), ("antigravity", 0, '{"decision": "allow"}\n', "")):
+            with self.subTest(platform=platform, code=code):
+                result, _ = self._supervise(VERDICT % (code, out, err), platform)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (code, out, err))
+
+    def test_a_stalled_trace_after_the_verdict_does_not_change_it(self) -> None:
+        worker = VERDICT % (0, "", "") + "import time; time.sleep(60)\n"
+        result, elapsed = self._supervise(worker, seconds=1.0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(elapsed, 8.0)
+
+    def test_a_worker_without_a_verdict_is_an_internal_error(self) -> None:
+        for worker in ("pass", "print('not json', flush=True)", "import sys; sys.exit(7)", "print('[1]', flush=True)"):
+            for fail_open, code in (("", 2), ("1", 0)):
+                with self.subTest(worker=worker, fail_open=fail_open):
+                    result, _ = self._supervise(worker, fail_open=fail_open)
+                    self.assertEqual(result.returncode, code, result.stderr)
+
+    def test_the_worker_is_started_isolated_and_gets_the_payload_unchanged(self) -> None:
+        code = (
+            "import importlib.util, json, sys\n"
+            f"spec = importlib.util.spec_from_file_location('hook_under_test', {str(HOOK)!r})\n"
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+            "print(json.dumps(m._worker_argv('codex')))\n"
+        )
+        out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=30).stdout
+        argv = json.loads(out)
+        self.assertEqual(argv[1], "-I")
+        self.assertEqual(argv[2:], [str(HOOK), "pretooluse-worker", "--platform", "codex"])
+        echo = "import json, sys; d = sys.stdin.buffer.read().decode(); print(json.dumps({'code': 2, 'stdout': '', 'stderr': d}), flush=True)"
+        result, _ = self._supervise(echo, payload='{"tool_name": "Bash", "x": "é"}')
+        self.assertEqual(result.stderr, '{"tool_name": "Bash", "x": "é"}')
+
+    def test_the_deadline_is_below_every_host_timeout(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        found = []
+        for name in (".claude/settings.json", ".codex/hooks.json", ".agent/hooks.json"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+
+            def walk(node):
+                if isinstance(node, dict):
+                    if "pretooluse" in str(node.get("command", "")) and "timeout" in node:
+                        found.append((name, node["timeout"]))
+                    for value in node.values():
+                        walk(value)
+                elif isinstance(node, list):
+                    for value in node:
+                        walk(value)
+
+            walk(json.loads(text))
+        self.assertEqual({n for n, _ in found}, {".claude/settings.json", ".codex/hooks.json", ".agent/hooks.json"})
+        out = subprocess.run(
+            [sys.executable, "-B", "-c", DRIVER.split("cfg =")[0] + "print(m.HOOK_DEADLINE_SECONDS)"],
+            capture_output=True, text=True, timeout=30,
+        ).stdout
+        self.assertLess(float(out), min(t for _, t in found))
+
+    def test_the_real_hook_matches_the_old_verdicts(self) -> None:
+        env = {**os.environ, "SDLC_TRACE_LEVEL": "off", "SDLC_GUARD_FAIL_OPEN": ""}
+        cases = (
+            ({"tool_name": "Bash", "cwd": str(ROOT), "tool_input": {"command": "ls"}}, 0),
+            ({"tool_name": "Bash", "cwd": str(ROOT), "tool_input": {"command": "git commit --no-verify -m x"}}, 2),
+        )
+        for payload, code in cases:
+            for platform in ("claude", "antigravity"):
+                with self.subTest(command=payload["tool_input"]["command"], platform=platform):
+                    result = subprocess.run(
+                        [sys.executable, "-B", str(HOOK), "pretooluse", "--platform", platform],
+                        input=json.dumps(payload).encode(), capture_output=True, env=env, timeout=60,
+                    )
+                    expected = 0 if platform == "antigravity" else code
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if code == 2:
+                        self.assertIn(b"BLOCKED", result.stderr if platform == "claude" else result.stdout)
+                    elif platform == "antigravity":
+                        self.assertIn(b"allow", result.stdout)
+
+    def test_lookup_time_is_limited_by_the_time_left_on_the_deadline(self) -> None:
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, ".worktrees", "w0"))
+        calls: list = []
+
+        def fake(command, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            return subprocess.CompletedProcess(command, 0, stdout=b"")
+
+        event = guard.parse_event(
+            {"tool_name": "Bash", "cwd": root, "agent_type": DEV, "tool_input": {"command": "touch .worktrees/w0/tests/test_new.py"}}
+        )
+        with mock.patch.object(guard.subprocess, "run", fake), mock.patch.object(guard.time, "monotonic", lambda: 100.0):
+            guard.decide(event, POLICY, {}, root, False, lambda _rel: False, deadline_at=102.5)
+        self.assertEqual(calls, [2.5])
+        calls.clear()
+        with mock.patch.object(guard.subprocess, "run", fake), mock.patch.object(guard.time, "monotonic", lambda: 100.0):
+            decision = guard.decide(event, POLICY, {}, root, False, lambda _rel: False, deadline_at=99.0)
+        self.assertEqual(calls, [])
+        self.assertFalse(decision.allowed)
+
+    def test_the_worker_limits_lookups_to_the_time_the_supervisor_left_it(self) -> None:
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, ".worktrees", "w0"))
+        subprocess.run(["git", "init", "-q", os.path.join(root, ".worktrees", "w0")], check=True)
+        payload = json.dumps(
+            {"tool_name": "Bash", "cwd": root, "agent_type": DEV, "tool_input": {"command": "touch .worktrees/w0/tests/test_new.py"}}
+        ).encode()
+        for left, code in ((None, 0), ("0.001", 2)):
+            env = {k: v for k, v in os.environ.items() if k != "SDLC_HOOK_TIME_LEFT"}
+            env.update({"SDLC_REPO_ROOT": root, "SDLC_TRACE_LEVEL": "off", "SDLC_GUARD_FAIL_OPEN": ""})
+            if left:
+                env["SDLC_HOOK_TIME_LEFT"] = left
+            with self.subTest(left=left):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(HOOK), "pretooluse-worker", "--platform", "claude"],
+                    input=payload, capture_output=True, env=env, timeout=60,
+                )
+                self.assertEqual(json.loads(result.stdout.splitlines()[0])["code"], code, result.stdout)
+
+    def test_lookup_budget_is_six_seconds(self) -> None:
+        self.assertEqual(guard.MAX_LOOKUP_SECONDS, 6.0)
 
 
 if __name__ == "__main__":

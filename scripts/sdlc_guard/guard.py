@@ -25,7 +25,7 @@ MAX_REPORTED_REASONS = 50
 MAX_REASON_CHARS = 1_000
 # Each worktree's index is a separate git call. Bound how many one event may make, and their total time.
 MAX_WORKTREE_LOOKUPS = 64
-MAX_LOOKUP_SECONDS = 10.0
+MAX_LOOKUP_SECONDS = 6.0
 
 
 @dataclass
@@ -160,6 +160,7 @@ def decide(
     windows_host: bool,
     is_tracked: Callable[[str], bool],
     tracked_in_worktree: Callable[[str], Callable[[str], bool]] | None = None,
+    deadline_at: float | None = None,
 ) -> Decision:
     role = resolve_role(event, env)
     roles: Mapping[str, Any] = policy.get("roles", {})
@@ -178,6 +179,8 @@ def decide(
         def run(rel: str) -> bool:
             nonlocal lookup_seconds
             remaining = MAX_LOOKUP_SECONDS - lookup_seconds
+            if deadline_at is not None:
+                remaining = min(remaining, deadline_at - time.monotonic())  # never spend what the hook deadline has left
             if remaining <= 0:
                 return True
             limit = getattr(check, "limit", None)

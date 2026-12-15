@@ -69,6 +69,10 @@ def _load_package(name: str, directory: str) -> None:
 
 import hashlib
 import json
+import signal
+import subprocess
+import threading
+import time
 from pathlib import Path
 
 TOOL_HOOK_COMMANDS = {"pretooluse", "hook", "--check-path", "--check-cmd"}
@@ -108,6 +112,12 @@ except BaseException as exc:  # noqa: BLE001 - includes SyntaxError and SystemEx
 
 BLOCK = 2
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
+# PLAN-016 A6. The pre-tool hook answers by this time, whatever the checking does. It must stay below the smallest
+# PreToolUse timeout configured for any host (a test reads those files); hosts are not known to deny on their own timeout.
+HOOK_DEADLINE_SECONDS = 12.0
+_TIME_LEFT_ENV = "SDLC_HOOK_TIME_LEFT"  # set by the supervisor for the checking process, never read from a user
+_VERDICT_LINE_MAX = 4 * 1024 * 1024
+_DEADLINE_MESSAGE = "BLOCKED: sdlc guard did not finish checking within {seconds:g} seconds, so the action was not allowed."
 
 
 class _PayloadTooLarge(Exception):
@@ -126,16 +136,16 @@ def _read_stdin() -> str:
     return sys.stdin.buffer.read().decode("utf-8", errors="replace")
 
 
-def _read_payload() -> str:
+def _read_payload() -> bytes:
     """Read a PreToolUse payload of at most MAX_PAYLOAD_BYTES; drain and refuse anything longer."""
     if sys.stdin is None or sys.stdin.isatty():
-        return ""
+        return b""
     data = sys.stdin.buffer.read(MAX_PAYLOAD_BYTES + 1)
     if len(data) > MAX_PAYLOAD_BYTES:
         while sys.stdin.buffer.read(65536):
             pass
         raise _PayloadTooLarge
-    return data.decode("utf-8", errors="replace")
+    return data
 
 
 def _repo_root() -> str:
@@ -207,7 +217,7 @@ def _normalize_for_platform(
     return payload
 
 
-def _evaluate(payload: dict, platform: str = "claude", record: bool = False) -> int:
+def _decide(payload: dict, platform: str, deadline_at: float | None = None) -> tuple[dict, guard.Decision]:
     root = _repo_root()
     normalized = _normalize_for_platform(payload, platform, default_event="PreToolUse", strict_pretooluse=True)
     decision = guard.decide(
@@ -217,50 +227,187 @@ def _evaluate(payload: dict, platform: str = "claude", record: bool = False) -> 
         repo_root=root,
         windows_host=platform_env.is_windows_host(),
         is_tracked=guard.git_is_tracked(root),
+        deadline_at=deadline_at,
     )
-    if record:
-        _trace(normalized, platform, decision)
+    return normalized, decision
+
+
+Verdict = tuple[int, str, str]  # exit code, text for stdout, text for stderr
+
+
+def _render(decision: guard.Decision, platform: str) -> Verdict:
     if platform == "antigravity":
         reason = f"BLOCKED: {decision.reason}" if not decision.allowed else ""
-        print(agy_adapter.format_pretooluse_decision(decision.allowed, reason))
-        return 0
+        return 0, agy_adapter.format_pretooluse_decision(decision.allowed, reason) + "\n", ""
     if decision.allowed:
-        return 0
-    print(f"BLOCKED: {decision.reason}", file=sys.stderr)
-    return BLOCK
+        return 0, "", ""
+    return BLOCK, "", f"BLOCKED: {decision.reason}\n"
+
+
+def _emit(verdict: Verdict) -> int:
+    code, out, err = verdict
+    if out:
+        sys.stdout.write(out)
+        sys.stdout.flush()
+    if err:
+        sys.stderr.write(err)
+        sys.stderr.flush()
+    return code
+
+
+def _evaluate(payload: dict, platform: str = "claude", record: bool = False) -> int:
+    normalized, decision = _decide(payload, platform)
+    if record:
+        _trace(normalized, platform, decision)
+    return _emit(_render(decision, platform))
+
+
+def _deny_verdict(msg: str, platform: str) -> Verdict:
+    if platform == "antigravity":
+        return 0, agy_adapter.format_pretooluse_decision(False, msg) + "\n", ""
+    return BLOCK, "", msg + "\n"
+
+
+def _fail_closed_verdict(exc: BaseException, platform: str) -> Verdict:
+    if os.environ.get("SDLC_GUARD_FAIL_OPEN") == "1":
+        warning = f"WARNING: sdlc guard error ignored (SDLC_GUARD_FAIL_OPEN=1): {exc!r}\n"
+        return 0, (agy_adapter.format_pretooluse_decision(True) + "\n") if platform == "antigravity" else "", warning
+    return _deny_verdict(f"BLOCKED: sdlc guard internal error (fail-closed): {exc!r}", platform)
 
 
 def _fail_closed(exc: BaseException, platform: str = "claude") -> int:
-    if os.environ.get("SDLC_GUARD_FAIL_OPEN") == "1":
-        print(f"WARNING: sdlc guard error ignored (SDLC_GUARD_FAIL_OPEN=1): {exc!r}", file=sys.stderr)
-        if platform == "antigravity":
-            print(agy_adapter.format_pretooluse_decision(True))
-        return 0
-    return _deny(f"BLOCKED: sdlc guard internal error (fail-closed): {exc!r}", platform)
+    return _emit(_fail_closed_verdict(exc, platform))
 
 
 def _deny(msg: str, platform: str) -> int:
-    if platform == "antigravity":
-        print(agy_adapter.format_pretooluse_decision(False, msg))
-        return 0
-    print(msg, file=sys.stderr)
-    return BLOCK
+    return _emit(_deny_verdict(msg, platform))
+
+
+def _worker_argv(platform: str) -> list[str]:
+    """The checking process, started with the same isolation flag as the launcher."""
+    return [sys.executable, "-I", os.path.realpath(__file__), "pretooluse-worker", "--platform", platform]
+
+
+def _end_tree(proc: subprocess.Popen) -> None:
+    """End the checking process and everything it started, without waiting for any of it."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False, timeout=3)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:  # noqa: BLE001 - the direct child is ended below in any case
+        pass
+    try:
+        proc.kill()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _parse_verdict(line: bytes) -> Verdict:
+    data = json.loads(line.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("verdict is not an object")
+    code, out, err = data.get("code"), data.get("stdout"), data.get("stderr")
+    if code not in (0, BLOCK) or not isinstance(out, str) or not isinstance(err, str):
+        raise ValueError("verdict has the wrong shape")
+    return code, out, err
+
+
+def _supervise(argv: list[str], payload: bytes, seconds: float, platform: str, env: dict | None = None) -> int:
+    """Run the checking in a child process and answer for it: its verdict, or a deny when time runs out.
+
+    Only the verdict is waited for. What the child does afterwards (the trace) is given the rest of the time and then
+    ended. The deadline deny is the adapter's own and is not an internal error, so SDLC_GUARD_FAIL_OPEN does not apply.
+    """
+    deadline = time.monotonic() + seconds
+    child_env = dict(os.environ if env is None else env)
+    child_env[_TIME_LEFT_ENV] = f"{seconds:.3f}"
+    options: dict = {"start_new_session": True} if os.name != "nt" else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    try:
+        proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=child_env, **options
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _fail_closed(exc, platform)
+    box: dict[str, bytes] = {}
+    answered = threading.Event()
+
+    def feed() -> None:
+        try:
+            proc.stdin.write(payload)
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    def collect() -> None:
+        try:
+            box["line"] = proc.stdout.readline(_VERDICT_LINE_MAX)
+        except Exception:  # noqa: BLE001
+            box["line"] = b""
+        finally:
+            answered.set()
+
+    for target in (feed, collect):
+        threading.Thread(target=target, daemon=True).start()
+    if not answered.wait(max(0.0, deadline - time.monotonic())):
+        _end_tree(proc)
+        return _deny(_DEADLINE_MESSAGE.format(seconds=seconds), platform)
+    try:
+        verdict = _parse_verdict(box.get("line", b""))
+    except Exception as exc:  # noqa: BLE001
+        _end_tree(proc)
+        return _fail_closed(exc, platform)
+    code = _emit(verdict)
+    try:
+        proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        _end_tree(proc)
+    return code
 
 
 def cmd_pretooluse(platform: str = "claude") -> int:
     try:
-        raw = _read_payload()
-        if not raw.strip():
-            return _fail_closed(ValueError("empty PreToolUse payload"), platform)
-        payload = json.loads(raw)
-        if not isinstance(payload, dict):
-            raise ValueError("hook payload must be a JSON object")
-        return _evaluate(payload, platform, record=True)
+        data = _read_payload()
     except _PayloadTooLarge:
         # A limit, not an internal error: SDLC_GUARD_FAIL_OPEN must not turn it into an allow.
         return _deny(f"BLOCKED: hook payload is larger than {MAX_PAYLOAD_BYTES} bytes and cannot be checked.", platform)
     except Exception as exc:  # noqa: BLE001 - guard must fail closed on any error
         return _fail_closed(exc, platform)
+    return _supervise(_worker_argv(platform), data, HOOK_DEADLINE_SECONDS, platform)
+
+
+def cmd_pretooluse_worker(platform: str = "claude") -> int:
+    """The checking process (started by the supervisor). It writes its verdict as one line first, then records the trace."""
+    started = time.monotonic()
+    normalized: dict | None = None
+    decision: guard.Decision | None = None
+    try:
+        try:
+            left: float | None = float(os.environ.get(_TIME_LEFT_ENV, ""))
+        except ValueError:
+            left = None
+        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        if not raw.strip():
+            raise ValueError("empty PreToolUse payload")
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("hook payload must be a JSON object")
+        normalized, decision = _decide(payload, platform, None if left is None else started + left)
+        verdict = _render(decision, platform)
+    except Exception as exc:  # noqa: BLE001 - guard must fail closed on any error
+        verdict = _fail_closed_verdict(exc, platform)
+    sys.stdout.write(json.dumps({"code": verdict[0], "stdout": verdict[1], "stderr": verdict[2]}) + "\n")
+    sys.stdout.flush()
+    if normalized is not None and decision is not None:
+        try:
+            _trace(normalized, platform, decision)
+        except Exception:  # noqa: BLE001 - tracing never changes the verdict
+            pass
+    return 0
 
 
 def cmd_trace(platform: str) -> int:
@@ -392,6 +539,8 @@ def main(argv: list[str]) -> int:
     try:
         if head in {"pretooluse", "hook"}:
             return cmd_pretooluse(platform)
+        if head == "pretooluse-worker":
+            return cmd_pretooluse_worker(platform)
         if head == "--check-path":
             return _evaluate({"tool_name": "Write", "tool_input": {"file_path": rest[0] if rest else ""}, "cwd": _repo_root()})
         if head == "--check-cmd":

@@ -32,7 +32,11 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sdlc_guard import route_state, trace  # noqa: E402
+from sdlc_guard import governance_journal, route_state, trace  # noqa: E402
+
+REASON_CODES = governance_journal.REASONS
+GATE_IDS = governance_journal.GATES
+GATE_DECISIONS = governance_journal.DECISIONS
 
 
 def _git_info(root: Path) -> tuple[str, str]:
@@ -90,10 +94,16 @@ def main(argv: list[str] | None = None, is_tty: object | None = None) -> int:
     p_init.add_argument("--allow-glob", action="append", default=[])
     p_init.add_argument("--target", dest="target_checkout", default=None)
     p_init.add_argument("--pack", dest="project_pack", default=None)
+    p_init.add_argument("--reason-code", choices=REASON_CODES)
+    p_init.add_argument("--artifact", action="append", default=[])
+    p_init.add_argument("--requested-risk", choices=("low", "medium", "high"))
 
     p_app = sub.add_parser("approve", help="Record gate approval and advance stage")
     add_root(p_app)
     p_app.add_argument("--ref", required=True)
+    p_app.add_argument("--gate", choices=GATE_IDS)
+    p_app.add_argument("--decision", choices=GATE_DECISIONS, default="approved")
+    p_app.add_argument("--record-only", action="store_true")
     p_app.add_argument("--stage", choices=route_state.STAGES, default="build")
     p_app.add_argument("--role", default=None)
     p_app.add_argument("--next-stop", default="Independent review & verification before Gate 3")
@@ -139,8 +149,17 @@ def main(argv: list[str] | None = None, is_tty: object | None = None) -> int:
                 "next_stop": args.next_stop.strip(),
                 "updated_at": _now_iso(),
             }
-            path = route_state.save(root, data)
+            if args.reason_code is None and (args.artifact or args.requested_risk):
+                raise ValueError("--artifact and --requested-risk require --reason-code")
+            if args.reason_code and (data["approval_ref"] or data["stage"] != "plan"):
+                raise ValueError("tracked routes must start in plan without an approval reference")
+            path, snapshot_id = governance_journal.change(
+                root, "init", route_state.load(root), data, lambda: route_state.save(root, data),
+                reason_code=args.reason_code, artifacts=args.artifact, requested_risk=args.requested_risk,
+            )
             print(f"Initialized active route: {path} (digest={route_state.digest(data)})")
+            if snapshot_id:
+                print(f"Governance snapshot: {snapshot_id}")
         elif args.cmd == "approve":
             ref = args.ref.strip()
             if not ref:
@@ -149,27 +168,44 @@ def main(argv: list[str] | None = None, is_tty: object | None = None) -> int:
             if not current:
                 print(f"No valid active route in {route_state.route_file(root)}", file=sys.stderr)
                 return 1
-            current["approval_ref"] = ref
-            current["stage"] = args.stage
-            if args.role:
-                current["active_role"] = args.role.strip()
-            current["next_stop"] = args.next_stop.strip()
-            current["updated_at"] = _now_iso()
-            route_state.save(root, current)
-            print(f"Approved {current['work_id']} -> stage={current['stage']} (ref={current['approval_ref']})")
+            if not args.gate and (args.record_only or args.decision != "approved"):
+                raise ValueError("--record-only and non-approval decisions require --gate")
+            early_gate = args.gate in {"gate-1", "gate-3"}
+            if (early_gate or args.decision != "approved") and not args.record_only:
+                raise ValueError("this gate decision requires --record-only")
+            updated = current.copy()
+            if not args.record_only:
+                updated["approval_ref"] = ref
+                updated["stage"] = args.stage
+                if args.role:
+                    updated["active_role"] = args.role.strip()
+                updated["next_stop"] = args.next_stop.strip()
+                updated["updated_at"] = _now_iso()
+            _, snapshot_id = governance_journal.change(
+                root, "approve", current, updated,
+                lambda: None if args.record_only else route_state.save(root, updated),
+                gate=args.gate, reference=ref, decision=args.decision,
+            )
+            if args.gate:
+                print(f"Recorded {args.gate} decision for {current['work_id']} (snapshot={snapshot_id})")
+            else:
+                print(f"Approved {updated['work_id']} -> stage={updated['stage']} (ref={updated['approval_ref']})")
         elif args.cmd == "stage":
             current = route_state.load(root)
             if not current:
                 print(f"No valid active route in {route_state.route_file(root)}", file=sys.stderr)
                 return 1
-            current["stage"] = args.stage
+            updated = current.copy()
+            updated["stage"] = args.stage
             if args.role:
-                current["active_role"] = args.role.strip()
+                updated["active_role"] = args.role.strip()
             if args.next_stop:
-                current["next_stop"] = args.next_stop.strip()
-            current["updated_at"] = _now_iso()
-            route_state.save(root, current)
-            print(f"Updated {current['work_id']} -> stage={current['stage']}")
+                updated["next_stop"] = args.next_stop.strip()
+            updated["updated_at"] = _now_iso()
+            governance_journal.change(
+                root, "stage", current, updated, lambda: route_state.save(root, updated),
+            )
+            print(f"Updated {updated['work_id']} -> stage={updated['stage']}")
         elif args.cmd == "show":
             current = route_state.load(root)
             if not current:
@@ -181,8 +217,16 @@ def main(argv: list[str] | None = None, is_tty: object | None = None) -> int:
                 branch, head = _git_info(root)
                 print(route_state.render_capsule(current, reason="show", model="-", branch=branch, head8=head[:8]))
         elif args.cmd == "clear":
-            removed = route_state.clear(root)
+            removed, _ = governance_journal.change(
+                root, "clear", route_state.load(root), None, lambda: route_state.clear(root),
+            )
             print("Cleared active route." if removed else "No active route to clear.")
+    except json.JSONDecodeError:
+        print("ERROR: invalid governance journal JSON", file=sys.stderr)
+        return 1
+    except OSError:
+        print("ERROR: route or governance journal I/O failed", file=sys.stderr)
+        return 1
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

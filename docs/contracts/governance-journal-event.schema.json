@@ -1,0 +1,422 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-sdlc-framework.local/contracts/governance-journal-event.schema.json",
+  "title": "Governance Journal Event",
+  "description": "One event file from a local route journal. The reader validates the chain and pending/commit pairing separately.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "previous_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "event_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "phase": {
+          "const": "pending"
+        },
+        "checkout_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "action": {
+          "enum": [
+            "init",
+            "approve",
+            "stage",
+            "clear"
+          ]
+        },
+        "before": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "route_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "stage": {
+              "enum": [
+                null,
+                "plan",
+                "design",
+                "qa_tdd",
+                "build",
+                "review",
+                "closeout"
+              ]
+            },
+            "role_hash": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "route_hash",
+            "stage",
+            "role_hash"
+          ]
+        },
+        "after": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "route_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "stage": {
+              "enum": [
+                null,
+                "plan",
+                "design",
+                "qa_tdd",
+                "build",
+                "review",
+                "closeout"
+              ]
+            },
+            "role_hash": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "route_hash",
+            "stage",
+            "role_hash"
+          ]
+        },
+        "snapshot_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "snapshot": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "head": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "documents": {
+              "type": "array",
+              "minItems": 6,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 192
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "git_blob": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "clean",
+                      "dirty",
+                      "untracked"
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256",
+                  "git_blob",
+                  "status"
+                ]
+              }
+            },
+            "work_id": {
+              "type": "string",
+              "pattern": "^(PLAN|INT)-[0-9]{3,}$"
+            },
+            "work_type": {
+              "enum": [
+                "new_feature",
+                "bug_fix",
+                "api_schema_change",
+                "config_data_change",
+                "test_or_docs_only",
+                "framework_change"
+              ]
+            },
+            "tier": {
+              "enum": [
+                "standard",
+                "high_risk",
+                "framework"
+              ]
+            },
+            "requested_risk": {
+              "enum": [
+                null,
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "source": {
+              "const": "human_selected"
+            },
+            "reason_code": {
+              "enum": [
+                "framework_path",
+                "schema_change",
+                "docs_only",
+                "manual_override"
+              ]
+            },
+            "branch_fingerprint": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scope_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "artifacts": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 11,
+              "items": {
+                "type": "string",
+                "maxLength": 192
+              }
+            },
+            "required_prebuild_gates": {
+              "enum": [
+                [
+                  "checkpoint"
+                ],
+                [
+                  "gate-2"
+                ],
+                [
+                  "gate-1",
+                  "gate-2"
+                ]
+              ]
+            }
+          },
+          "required": [
+            "version",
+            "head",
+            "documents",
+            "work_id",
+            "work_type",
+            "tier",
+            "requested_risk",
+            "source",
+            "reason_code",
+            "branch_fingerprint",
+            "scope_hash",
+            "artifacts"
+          ]
+        },
+        "gate_decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gate": {
+              "enum": [
+                "checkpoint",
+                "gate-1",
+                "gate-2",
+                "gate-3"
+              ]
+            },
+            "status": {
+              "const": "recorded"
+            },
+            "decision": {
+              "enum": [
+                "approved",
+                "denied",
+                "withdrawn"
+              ]
+            },
+            "scope_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "reference_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "gate",
+            "status",
+            "decision",
+            "scope_hash",
+            "reference_hash"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "sequence",
+        "previous_hash",
+        "run_id",
+        "timestamp",
+        "event_hash",
+        "phase",
+        "checkout_id",
+        "action",
+        "before",
+        "after",
+        "snapshot_id"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "init"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "snapshot"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "snapshot"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "gate_decision"
+            ]
+          },
+          "then": {
+            "properties": {
+              "action": {
+                "const": "approve"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "previous_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "event_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "phase": {
+          "const": "committed"
+        },
+        "pending_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "version",
+        "sequence",
+        "previous_hash",
+        "run_id",
+        "timestamp",
+        "event_hash",
+        "phase",
+        "pending_hash"
+      ]
+    }
+  ]
+}

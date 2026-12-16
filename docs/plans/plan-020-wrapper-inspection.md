@@ -4,7 +4,9 @@ parent_plan: PLAN-013
 packet: S6-02
 work_type: framework_change
 risk_tier: high
-status: draft_pending_gate_2
+status: gate_2_approved
+approval_ref: "Human chat 2026-12-16 PLAN-020 Gate 2, D1 to D6 as recommended"
+reviewed_plan_sha256: 398a290baada7a00eb3bc722cd4b56398240430d81096c29dc4d30bc1cbd5c0b
 baseline: 96bd40b058d8a02e5d43d0d831a481512ee6ff16
 release: v0.9.0
 ---
@@ -20,6 +22,7 @@ This repository is public. Input shapes and measurements stay in the maintainer'
 - **Checkout** `.worktrees/PLAN-020`, branch `docs/PLAN-020-wrapper-inspection`, from `main` at the baseline SHA above (v0.9.0). The active route is set by the maintainer; no code change before Gate 2.
 - **Governance** [AGENTS.md](../../AGENTS.md) → [Constitution](../operating-model/constitution.md) → [Core Bootloader](../workflow/core-bootloader.md). High-Risk Framework Change on `scripts/sdlc_guard/`.
 - **Evidence** PLAN-013 audit round 6 (S6-02, private), [PLAN-016](plan-016-guard-high-followup.md) (deadline, budgets, monotonicity method), [PLAN-013 §17](plan-013-guard-hardening.md).
+- **Gate 2** approved by the Human on 2026-12-16 for D1 to D6 as recommended. The plan was not independently reviewed before approval; the independent reviews happen on the committed change (step 4 of W4).
 - **Not independent evidence:** the prototype below was written and measured by the author of this plan.
 
 ## Human decision requested
@@ -124,3 +127,19 @@ python3 -B scripts/sync-adapters.py --check
 python3 -B scripts/validate-context-budget.py
 git diff --check
 ```
+
+## Amendment A1 review round 1 and accepted limits
+
+Recorded 2026-12-16. A1 is committed as `de58a70`. The independent code review returned approve with conditions (Blocker 0, Major 2, Minor 7). The independent security review returned blocked_security (High 2, Medium 2, Low 3, Info 4). Both found no command that the baseline denied and A1 allows. The Human decided to stop changing code and to record the findings below as accepted limits for Gate 3 consideration (W6: this was review round 1; no round 2 is planned). Details stay in the private record `.sdlc/security/plan-020/review-r1/summary.md`.
+
+| ID | Class | Status |
+|---|---|---|
+| F1 | Argument layouts of a wrapper that the guard does not recognise, so the string it hands to the shell is not read (same class as S6-02, in scope of D1) | Open, accepted limit. Reproduced by the author; found by both reviews |
+| F3 | Shell names and flag spellings of wrappers that are not in the recognised list | Open, accepted limit |
+| F2 | Commands under shell control keywords are not analysed, with or without a wrapper (found by the security review; present at the baseline) | Open, pre-existing; proposed as a separate plan |
+| F4 | Prefix commands that take options before a wrapper (excluded by D1) | Open, excluded |
+| F5 | An exception in a later text is an allow when the Human sets `SDLC_GUARD_FAIL_OPEN=1` | Open, Low; not reproduced by the author |
+| m1 | An ordinary wrapped command that names an allow-listed secret example file is now denied. This contradicts criterion C5 for that class | Open, accepted deviation from C5 (reproduced by the author) |
+| m2 to m7 | Layer cap counts the old text (14 wrapper strings when the command starts with a wrapper), no test for path-budget accounting across texts, weak marker test, two inaccurate comments, hand-edited baseline fixture (cases 164 and 165, reasons added only), plan lists a test file that was not changed | Open, minor |
+
+What A1 does close: S6-02 and R5-M4 for the layouts the guard recognises, with the monotonicity evidence in the Change Digest. It does not close S6-02 for every layout; the threat model and ROADMAP say so.

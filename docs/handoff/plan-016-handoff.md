@@ -144,7 +144,7 @@ PY
 
 - รีวิว code และ security บน `d113b8e`: ไม่มี Critical หรือ High, verdict `changes_requested` ทั้งคู่ (ส่วน security: Guard และ Redaction แยกกัน) finding หลักคือ G-M1 (deny กลายเป็น allow ในรูปทรงที่เกิดจาก A7), R-M1, R-M2, F1 (เศษ secret ที่ถูกตัด) รายละเอียดอยู่ใน `.sdlc/security/plan-016/final-review/` (ส่วนตัว)
 - A9 commit `e113415` (ยังไม่ push) แก้ข้อข้างต้นพร้อม F2/G-L1, G-L4, F5 และตามที่ maintainer ตัดสิน F4: **ไม่มี verdict ที่ใช้ได้จาก worker = deny เสมอ แม้ตั้ง `SDLC_GUARD_FAIL_OPEN=1`**
-- ตรวจ: เทสต์ผ่าน 493 (ข้าม 4), P0 76 เคสตรง baseline, fuzz seed 7/17/27 ไม่มี deny ที่กลายเป็น allow, hook จริง A8 เทียบ A9 ไม่มีผลต่าง (222 รัน), mutants ฆ่าครบ 16/16 หลักฐานอยู่ใน `.sdlc/security/plan-016/a9`
+- ตรวจ: เทสต์ผ่าน 493 (ข้าม 4) ที่ `e113415` และ CI รายงาน Ran 498 หลัง A10, P0 76 เคสตรง baseline, fuzz seed 7/17/27 ไม่มี deny ที่กลายเป็น allow, hook จริง A8 เทียบ A9 ไม่มีผลต่าง (222 รัน), mutants ฆ่าครบ 16/16 หลักฐานอยู่ใน `.sdlc/security/plan-016/a9`
 - ข้อจำกัดที่เหลือ: secret ที่มีช่องว่างภายใต้ชื่อ key นอกรายการ, secret จาก environment ที่เหลือส่วนต้นสั้นกว่า 4 ตัวอักษร, run ของ token ยาวเกิน 4096 โดยไม่มี `-` หรือ `.`, Windows ไม่มี worker ที่จบตัวเอง (ยังไม่ได้วัดการปิด tree), การอ่าน payload อยู่นอก deadline, `--check-path`/`--check-cmd` ไม่มี deadline, ยังไม่ได้ตรวจ Python 3.10/3.12
 - ขั้นถัดไป: รีวิวอิสระรอบสองบน candidate ใหม่ แล้วจึงเตรียม Change Digest, trace summary, postmortem, ตาราง D1–D18 และตัดสินเรื่อง push
 

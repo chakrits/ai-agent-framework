@@ -3,6 +3,33 @@
 All notable changes to this project are documented here. This file is maintained by
 [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.9.0](https://github.com/chakrits/ai-agent-framework/compare/v0.8.1...v0.9.0) (2026-12-16)
+
+
+### Features
+
+* **governance:** add PLAN-019 document snapshots ([1ddef56](https://github.com/chakrits/ai-agent-framework/commit/1ddef5656255dc5e7847a111b3fd5d56f495f0e4))
+* **governance:** add PLAN-019 document snapshots (PR 1A) ([e574859](https://github.com/chakrits/ai-agent-framework/commit/e574859625cc3a0bd232a673e66b39cc93664634))
+* **governance:** connect PLAN-019 journal retention ([5aa9a3e](https://github.com/chakrits/ai-agent-framework/commit/5aa9a3e267440dc5f40717e28379a0dfa078aba4))
+* **governance:** connect PLAN-019 journal retention (PR 1C) ([ed73e65](https://github.com/chakrits/ai-agent-framework/commit/ed73e6594e1940b76cf256d559b725ebd47fe5cc))
+* **governance:** record PLAN-019 route and gate history ([d932ae9](https://github.com/chakrits/ai-agent-framework/commit/d932ae918a5f7e5c9534c519f6f115a54cac546c))
+* **governance:** record PLAN-019 route and gate history (PR 1B) ([0a75420](https://github.com/chakrits/ai-agent-framework/commit/0a7542031c89b330bb7248c470dda7ccb2331f31))
+* **guard:** return the pre-tool deny by a deadline whatever the checking does (PLAN-016 A6) ([6e37c6b](https://github.com/chakrits/ai-agent-framework/commit/6e37c6be5fed2d9180b46e6eb0857412a6575a68))
+
+
+### Bug Fixes
+
+* **guard:** bound hook input before it is parsed (PLAN-016 A1) ([c15c39c](https://github.com/chakrits/ai-agent-framework/commit/c15c39ccedfa5faa1da824b2724f8fc2a268c396))
+* **guard:** close the review findings on deadline, deny and trace cut (PLAN-016 A9) ([e113415](https://github.com/chakrits/ai-agent-framework/commit/e113415d32dd12ab7fb79763319aafa7b8555283))
+* **guard:** deny commands that exceed the analysis budgets (PLAN-016 A4) ([1e5f22e](https://github.com/chakrits/ai-agent-framework/commit/1e5f22ebefca378545c42027ff1ac4780d50533b))
+* **guard:** do not fail on a path the system cannot resolve, and make CI tests portable (PLAN-016 A10) ([903ea41](https://github.com/chakrits/ai-agent-framework/commit/903ea4193fcf7f0efcb90025b58cba962c5f0833))
+* **guard:** handle long inputs in time proportional to their size (PLAN-016 A2) ([5eade5b](https://github.com/chakrits/ai-agent-framework/commit/5eade5bd25df96a6be81746193dbb9c0ff9e3252))
+* **guard:** keep redaction memory flat and never store the start of a cut secret (PLAN-016 A8) ([d113b8e](https://github.com/chakrits/ai-agent-framework/commit/d113b8e9ab2f71b659e46075a8d02f3db19aed3c))
+* **guard:** keep redirect marking and path matching linear on long inputs (PLAN-016 A7) ([68fe3b8](https://github.com/chakrits/ai-agent-framework/commit/68fe3b86e29a6de3e6e01f81308765e65f346a88))
+* **guard:** PLAN-016 guard hardening follow-up (A1-A9) ([83f79f6](https://github.com/chakrits/ai-agent-framework/commit/83f79f6b6ef1b4530949484b6781cce88ce1abd2))
+* **guard:** redact trace text in time proportional to its size (PLAN-016 A5) ([bab6583](https://github.com/chakrits/ai-agent-framework/commit/bab65832dc478baf5cd13452f11e69cb02d201db))
+* **guard:** run no configured command while reading an index (PLAN-016 A3) ([088aa97](https://github.com/chakrits/ai-agent-framework/commit/088aa974c17a214da509b74dca753cd4dc43528f))
+
 ## [0.8.1](https://github.com/chakrits/ai-agent-framework/compare/v0.8.0...v0.8.1) (2026-12-14)
 
 

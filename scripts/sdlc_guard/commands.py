@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import re
+import string
 import shlex
 from dataclasses import dataclass, field
 from typing import Mapping
@@ -45,8 +46,50 @@ _CMD_ASSIGN_RE = re.compile(r"^\s*(?:set|setx)\s+\"?([A-Za-z_][A-Za-z0-9_]*)[=\s
 _POSIX_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
 _POSIX_EXPORTERS = {"export", "declare", "typeset", "readonly", "local"}
 # A shell interpreter anywhere in command position on the heredoc line (start, or after | ; & ( xargs sudo env).
-_SHELL_HEREDOC_RE = re.compile(r"(?:^|[|;&(]|\bxargs|\bsudo|\benv)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?(?:ba|z|da|k)?sh\b")
+_SHELL_NAMES = ("sh", "bash", "zsh", "dash", "ksh")
+_HEREDOC_OWNER_WORDS = ("xargs", "sudo", "env")
+_NAME_START = frozenset(string.ascii_letters + "_")
+_NAME_CHARS = _NAME_START | frozenset(string.digits)
+_LOWERCASE = frozenset(string.ascii_lowercase)
 _HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
+def _is_word(char: str) -> bool:
+    return char == "_" or char.isalnum()
+
+
+def _is_short_flag(token: str, letter: str) -> bool:
+    """A bundle of lower-case short flags that includes ``letter``, such as '-lc'."""
+    return token[:1] == "-" and letter in token[1:] and _LOWERCASE.issuperset(token[1:])
+
+
+def _feeds_shell(line: str) -> bool:
+    """True when a command position in ``line`` runs a shell, so a heredoc on that line is code.
+
+    A command position is the start of the line, after ``| ; & (``, or after the word xargs, sudo or env. From there:
+    optional blanks, any number of NAME=value assignments, an optional directory prefix, then the shell's name.
+    One pass over the line: a pattern that retries from every position takes quadratic time.
+    """
+    size = len(line)
+    ready = name = value = False  # what may start or continue at this character
+    ready_in_word = False  # a command element may have started earlier in this word, so a path may follow
+    for i, char in enumerate(line):
+        anchored = i == 0 or line[i - 1] in "|;&(" or any(
+            line.endswith(word, 0, i) and (i == len(word) or not _is_word(line[i - len(word) - 1]))
+            for word in _HEREDOC_OWNER_WORDS
+        )
+        here = ready or anchored
+        if here or (ready_in_word and line[i - 1] == "/"):
+            for shell in _SHELL_NAMES:
+                end = i + len(shell)
+                if line.startswith(shell, i) and (end == size or not _is_word(line[end])):
+                    return True
+        space = char.isspace()
+        ready_in_word = not space and (ready_in_word or here)
+        ready = space and (here or value)
+        value = (value and not space) or (name and char == "=")
+        name = (here and char in _NAME_START) or (name and char in _NAME_CHARS)
+    return False
 
 
 def _strip_heredocs(command: str) -> str:
@@ -69,9 +112,30 @@ def _strip_heredocs(command: str) -> str:
             terminator = m.group(2)
             strip_tabs = "<<-" in line[m.start() : m.start() + 4]
             # A heredoc fed to a shell interpreter is executable code, so it must still be analysed.
-            keep_body = bool(_SHELL_HEREDOC_RE.search(line))
+            keep_body = _feeds_shell(line)
     return "\n".join(out)
 _PROD_RE = re.compile(r"\bprod(?:uction)?\b", re.IGNORECASE)
+
+
+# Budgets for one command (PLAN-016 A4). Equal to a limit is allowed; the first item over it is refused.
+MAX_TRACKED_DIR_CHARS = 4_096
+MAX_SEGMENTS = 65_536
+MAX_TOKENS = 131_072
+MAX_ENTRIES = 65_536
+MAX_RETAINED_BYTES = 4_194_304
+
+
+class _OverBudget(Exception):
+    """Internal control flow only: ``analyze`` turns it into ``CommandFacts.over_budget``."""
+
+    def __init__(self, what: str, limit: int) -> None:
+        super().__init__(
+            f"Command exceeds the guard's analysis limit for {what} ({limit}); split it into smaller commands."
+        )
+
+
+def _size(text: str) -> int:
+    return len(text.encode("utf-8", "surrogatepass"))
 
 
 @dataclass
@@ -88,6 +152,9 @@ class CommandFacts:
     unreadable_redirects: list[str] = field(default_factory=list)
     # The command is longer than the guard analyses in time (fail closed).
     oversize: bool = False
+    # Set when a budget ran out; the analysis is then incomplete and the command is denied.
+    over_budget: str | None = None
+    usage: dict[str, int] = field(default_factory=lambda: dict.fromkeys(("segments", "tokens", "entries", "bytes", "directory"), 0))
     _segment_keys: set = field(default_factory=set, init=False, repr=False, compare=False)
 
 
@@ -178,8 +245,13 @@ def split_segments(command: str, family: str, *, redirect_aware: bool = True) ->
 
 # A hook that takes too long may be cut off by the host, so a command longer than this is refused instead of analysed.
 MAX_ANALYZED_CHARS = 262_144
+OVERSIZE_REASON = (
+    f"Command is longer than {MAX_ANALYZED_CHARS} characters and cannot be analysed in time; split it into smaller commands."
+)
 _OP_MARK = "\x01"
 _OP_RE = re.compile(r"^(\d*|&|\*)\x01(>>[|!]?|>[|!]?|<>|<)(.*)$")
+_TRAILING_DIGITS = re.compile(r"\d*")
+_DUP_TARGET = re.compile(r"\d+|-")
 
 
 def _mark_redirects(segment: str, family: str) -> str:
@@ -239,9 +311,9 @@ def _mark_redirects(segment: str, family: str) -> str:
             elif nxt == ">":
                 j += 1  # '<>' opens the file for reading and writing
             tail = "".join(out[-24:])  # a descriptor number or '&' / '*' right before the operator is part of it
-            digits = re.search(r"\d+$", tail)
-            numbered = digits is not None and (
-                (digits.start() > 0 and tail[digits.start() - 1].isspace()) or (digits.start() == 0 and len(out) <= 24)
+            run = _TRAILING_DIGITS.match(tail[::-1]).end()  # read from the end: linear, however long a number is
+            numbered = run > 0 and (
+                (run < len(tail) and tail[len(tail) - run - 1].isspace()) or (run == len(tail) and len(out) <= 24)
             )
             attached = numbered or tail[-1:] in {"&", "*"}
             if out and not attached and not tail[-1:].isspace():
@@ -250,10 +322,10 @@ def _mark_redirects(segment: str, family: str) -> str:
             if j < n and segment[j] == "&":
                 out.append("&")
                 j += 1
-                dup = re.match(r"\d+|-", segment[j:])
+                dup = _DUP_TARGET.match(segment, j)  # in place: slicing would copy the rest of the text each time
                 if dup:  # '>&2' and '<&-' stay together so the number is not read as the next redirect's descriptor
                     out.append(dup.group(0))
-                    j += dup.end()
+                    j = dup.end()
             out.append(" ")
             i = j
             continue
@@ -329,7 +401,7 @@ def detect_family(tool_name: str, command: str, *, windows_host: bool) -> tuple[
                 break
             family, inner = "cmd", " ".join(rest[idx + 1 :])
         elif head in {"bash", "sh", "zsh", "dash"}:
-            idx = next((i for i, t in enumerate(rest) if re.fullmatch(r"-[a-z]*c[a-z]*", t)), None)
+            idx = next((i for i, t in enumerate(rest) if _is_short_flag(t, "c")), None)
             if idx is None or idx + 1 >= len(rest):
                 break
             family, inner = "posix", rest[idx + 1]
@@ -429,6 +501,33 @@ def _literal_dir(target: str | None) -> str | None:
     return target
 
 
+def _charge(facts: CommandFacts, key: str, amount: int, limit: int, what: str) -> None:
+    """Count ``amount`` against a budget before the item is kept."""
+    if facts.usage[key] + amount > limit:
+        raise _OverBudget(what, limit)
+    facts.usage[key] += amount
+
+
+def _keep(facts: CommandFacts, size: int) -> None:
+    _charge(facts, "entries", 1, MAX_ENTRIES, "retained entries")
+    _charge(facts, "bytes", size, MAX_RETAINED_BYTES, "retained bytes")
+
+
+def _keep_item(facts: CommandFacts, collection: set[str], item: str) -> None:
+    if item not in collection:
+        _keep(facts, _size(item))
+        collection.add(item)
+
+
+def _track(facts: CommandFacts, directory: str | None) -> str | None:
+    """Accept a tracked directory, or stop: an over-long one is never treated as unknown or cut short."""
+    if directory is not None:
+        if len(directory) > MAX_TRACKED_DIR_CHARS:
+            raise _OverBudget("tracked directory characters", MAX_TRACKED_DIR_CHARS)
+        facts.usage["directory"] = max(facts.usage["directory"], len(directory))
+    return directory
+
+
 def _apply_cd(current: str | None, target: str | None) -> str | None:
     """New directory after a change from ``current`` (relative to the starting directory; None = unknown)."""
     literal = _literal_dir(target)
@@ -450,13 +549,13 @@ def _cd_target(tokens: list[str], family: str) -> str | None:
     return positional[0] if positional else None
 
 
-def _git_dir(args: list[str], base: str | None) -> str | None:
+def _git_dir(facts: CommandFacts, args: list[str], base: str | None) -> str | None:
     """Directory in effect for a git command after its ``-C <dir>`` options."""
     i = 0
     while i < len(args):
         a = args[i]
         if a == "-C" and i + 1 < len(args):
-            base = _apply_cd(base, args[i + 1])
+            base = _track(facts, _apply_cd(base, args[i + 1]))
             i += 2
         elif a in {"-c", "--git-dir", "--work-tree"}:
             i += 2
@@ -488,6 +587,15 @@ def analyze(command: str, family: str) -> CommandFacts:
         return facts
     if family == "posix":
         command = _strip_heredocs(command)
+    try:
+        _analyze_all(facts, command, family)
+    except _OverBudget as over:
+        facts.over_budget = str(over)
+    facts.path_tokens |= facts.write_targets
+    return facts
+
+
+def _analyze_all(facts: CommandFacts, command: str, family: str) -> None:
     _analyze_pass(facts, command, family, marked=False)
     # The comment-free text lets an apostrophe in a comment pass; the original text covers a '#' that the shell does
     # not treat as a comment (inside ${...}, $((...)) or quotes). Each can only add findings.
@@ -498,8 +606,6 @@ def analyze(command: str, family: str) -> CommandFacts:
             texts.insert(0, stripped)
     for index, text in enumerate(texts):
         _analyze_pass(facts, text, family, marked=True, report_unreadable=index == 0)
-    facts.path_tokens |= facts.write_targets
-    return facts
 
 
 def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: bool, report_unreadable: bool = True) -> None:
@@ -512,27 +618,30 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
         if not _is_anchored(token) and base != "":
             if base is None:
                 if write:
-                    facts.unresolved_writes.add(token)
+                    _keep_item(facts, facts.unresolved_writes, token)
             else:
                 resolved = base.rstrip("/\\") + "/" + token
         # Judge the path both where the directory change leads and where it does not: the change can be a no-op
         # (the directory is missing, the command runs in a subshell, a pipeline or the background).
         for candidate in {token, resolved}:
-            facts.path_tokens.add(candidate)
+            _keep_item(facts, facts.path_tokens, candidate)
             if write:
-                facts.write_targets.add(candidate)
+                _keep_item(facts, facts.write_targets, candidate)
 
-    for seg in split_segments(command, family, redirect_aware=marked):
+    segments = split_segments(command, family, redirect_aware=marked)
+    _charge(facts, "segments", len(segments), MAX_SEGMENTS, "command segments")
+    for seg in segments:
         if family == "powershell":
             for rx in (_PS_ASSIGN_RE, _PS_SET_ITEM_RE):
                 m = rx.search(seg)
                 if m:
-                    facts.assignments.add(next(g for g in m.groups() if g).upper())
+                    _keep_item(facts, facts.assignments, next(g for g in m.groups() if g).upper())
         elif family == "cmd":
             m = _CMD_ASSIGN_RE.match(seg)
             if m:
-                facts.assignments.add(m.group(1).upper())
+                _keep_item(facts, facts.assignments, m.group(1).upper())
         raw_tokens = tokenize(_mark_redirects(seg, family) if marked else seg, family)
+        _charge(facts, "tokens", len(raw_tokens), MAX_TOKENS, "command tokens")
         if family == "posix":
             raw_tokens = _strip_subshell_parens(raw_tokens)
         tokens: list[str] = []
@@ -582,7 +691,9 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
                     continue  # an empty word names no file
                 if not target:
                     if report_unreadable:
-                        facts.unreadable_redirects.append(tok.replace(_OP_MARK, ""))
+                        operator = tok.replace(_OP_MARK, "")
+                        _keep(facts, _size(operator))
+                        facts.unreadable_redirects.append(operator)
                 elif op == "<":
                     add(target, shell_dir, False)  # input redirection reads: a path, never a write target
                 elif target.casefold() not in {"/dev/null", "nul", "$null"}:
@@ -591,7 +702,9 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
             if _OP_MARK in tok:
                 # A marker glued to another word (``docs/*>file``, an escaped space before ``>``): not readable.
                 if report_unreadable:
-                    facts.unreadable_redirects.append(tok[tok.index(_OP_MARK) :].replace(_OP_MARK, ""))
+                    operator = tok[tok.index(_OP_MARK) :].replace(_OP_MARK, "")
+                    _keep(facts, _size(operator))
+                    facts.unreadable_redirects.append(operator)
                 tok = tok.replace(_OP_MARK, "")
             tokens.append(tok)
             i += 1
@@ -600,15 +713,17 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
             add(target, shell_dir, True)
 
         tokens, assigned = _strip_prefixes(tokens, family)
-        facts.assignments |= assigned
+        for assignment in sorted(assigned):
+            _keep_item(facts, facts.assignments, assignment)
         if not tokens:
             continue
         key = tuple(tokens)
         if key not in facts._segment_keys:
+            _keep(facts, sum(map(_size, tokens)))
             facts._segment_keys.add(key)
             facts.segments.append(tokens)  # both readings usually agree; keep one copy
         cmd = _base(tokens[0])
-        seg_dir = _git_dir(tokens[1:], shell_dir) if cmd == "git" else shell_dir
+        seg_dir = _git_dir(facts, tokens[1:], shell_dir) if cmd == "git" else shell_dir
 
         writes = set(_write_targets(tokens, family)) | set(_trace_out_targets(tokens))
         for tok in tokens[1:]:
@@ -627,7 +742,7 @@ def _analyze_pass(facts: CommandFacts, command: str, family: str, *, marked: boo
             add(tok, seg_dir, True)
 
         if cmd in _CD_COMMANDS[family]:
-            shell_dir = _apply_cd(shell_dir, _cd_target(tokens, family))
+            shell_dir = _track(facts, _apply_cd(shell_dir, _cd_target(tokens, family)))
         elif cmd == "popd":
             shell_dir = None
 
@@ -788,9 +903,9 @@ def dangerous_command_reasons(
         reasons.append(f"Agents may not set human-only override {name} inline - a human must export it in their own shell.")
 
     if facts.oversize:
-        reasons.append(
-            f"Command is longer than {MAX_ANALYZED_CHARS} characters and cannot be analysed in time; split it into smaller commands."
-        )
+        reasons.append(OVERSIZE_REASON)
+    if facts.over_budget:
+        reasons.append(facts.over_budget)
     for operator in facts.unreadable_redirects:
         reasons.append(f"Redirect '{operator}' has no target the guard can read; write it as '{operator} <file>'.")
 
@@ -807,12 +922,12 @@ def dangerous_command_reasons(
                 if name == "push":
                     lease = any(t.startswith("--force-with-lease") or t.startswith("--force-if-includes") for t in low)
                     hard = any(
-                        t == "--force" or re.fullmatch(r"-[a-z]*f[a-z]*", t) or (t.startswith("+") and len(t) > 1)
+                        t == "--force" or _is_short_flag(t, "f") or (t.startswith("+") and len(t) > 1)
                         for t in low
                     )
                     if hard or (lease and not allow_force_with_lease):
                         reasons.append("Force push is prohibited by repository guardrails.")
-                if "--no-verify" in low or (name == "commit" and any(re.fullmatch(r"-[a-z]*n[a-z]*", t) for t in low)):
+                if "--no-verify" in low or (name == "commit" and any(_is_short_flag(t, "n") for t in low)):
                     reasons.append("Bypassing Git hooks (--no-verify) is prohibited.")
                 if name == "config" and "core.hookspath" in low:
                     key_idx = low.index("core.hookspath")

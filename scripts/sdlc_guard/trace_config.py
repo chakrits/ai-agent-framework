@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -42,10 +41,12 @@ def save(path: Path, data: dict[str, Any]) -> None:
 
 def parse_duration_minutes(text: str) -> int:
     """'30m' -> 30, '2h' -> 120, '45' -> 45. Raises ValueError for anything else (including zero)."""
-    m = re.fullmatch(r"\s*(\d+)\s*([mh]?)\s*", str(text).lower())
-    if not m:
+    value = str(text).lower().strip()
+    unit = value[-1:] if value.endswith(("m", "h")) else ""
+    digits = value[: len(value) - len(unit)].rstrip()
+    if not digits.isdecimal():  # plain string steps: a pattern with adjacent blank runs takes quadratic time
         raise ValueError(f"invalid duration {text!r}; use e.g. 30m or 2h")
-    minutes = int(m.group(1)) * (60 if m.group(2) == "h" else 1)
+    minutes = int(digits) * (60 if unit == "h" else 1)
     if minutes < 1:
         raise ValueError("duration must be at least 1 minute")
     return minutes

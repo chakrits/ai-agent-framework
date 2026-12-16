@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import platform_env, redact, trace_binding, trace_config, trace_state, version
+from . import governance_journal, platform_env, redact, trace_binding, trace_config, trace_state, version
 
 SCHEMA_VERSION = 1
 PLATFORMS = ("claude", "codex", "antigravity", "orchestrator")
@@ -452,6 +452,11 @@ def maintenance(repo_root: str | Path, env: Mapping[str, str] | None = None) -> 
     directory = trace_root(repo_root, env)
     traces_removed = cleanup(directory, days)
     trace_binding.cleanup(directory, (datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
+    try:
+        governance_journal.cleanup(repo_root, days)
+    except (OSError, ValueError):
+        # Maintenance must not change adapter output or repair ambiguous evidence.
+        pass
     return {
         "traces_removed": traces_removed,
         "state_removed": trace_state.cleanup(state_dir, days),

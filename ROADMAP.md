@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-14 (PLAN-017 closeout)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-16 (PLAN-016 merged, PLAN-019 PR 1A/1B merged)
 
 ## สถานะที่ใช้
 
@@ -117,8 +117,20 @@
 - [x] W5 ยืนยันบน Windows runner จริง (test `TestLauncherCmdBehaviour` รันและผ่านบน Windows py3.10 และ py3.12) และชุด test 341 ตัวผ่านบน Linux, macOS, Windows
 - [x] เครื่องมือตรวจ: `scripts/guard_diff_fuzz.py` (เทียบ guard กับ git ref ใดก็ได้) และ `tests/test_guard_properties.py` (ผลของ `analyze` ต้องเป็น superset ของการอ่านแบบเดิม)
 - [ ] Gate 3: ตารางใน review record ยัง `Pending` และ verdict ของผู้ตรวจอิสระรอบ 6 เป็น `changes_requested` / `blocked_security` (Human ยอมรับความเสี่ยงที่เปิดอยู่ตาม [plan §16](docs/plans/plan-013-guard-hardening.md))
-- [ ] **ข้อ High ที่ยังเปิดอยู่** (รายละเอียดไม่เผยแพร่): `cd` ต่อกันทำให้ guard ช้าเกิน timeout ของ hook (S6-03), wrapper `bash -c` ที่ขึ้นต้นคำสั่งทำให้ส่วนที่ตามมาไม่ถูกวิเคราะห์ (S6-02, มีก่อน PLAN-013), การแก้ comment handling ปิดไม่หมด (S6-01) ยังไม่ได้เปิดแผนติดตาม
+- [ ] **ข้อ High ที่ยังเปิดอยู่** (รายละเอียดไม่เผยแพร่): ~~`cd` ต่อกันทำให้ guard ช้าเกิน timeout ของ hook (S6-03)~~ ปิดโดย [PLAN-016](docs/plans/plan-016-guard-high-followup.md) (A4, A6), wrapper `bash -c` ที่ขึ้นต้นคำสั่งทำให้ส่วนที่ตามมาไม่ถูกวิเคราะห์ (S6-02, มีก่อน PLAN-013), การแก้ comment handling ปิดไม่หมด (S6-01) ยังไม่ได้เปิดแผนติดตาม (รายการที่ยังเปิดหลัง PLAN-016 ดูหัวข้อ PLAN-016)
 - [ ] Medium / Minor ที่เปิดอยู่ และการเทียบกับ shell จริง (bash, zsh, pwsh, cmd)
+
+### Guard Hardening Follow-up (PLAN-016) — 🟡 Implemented
+
+> [แผน](docs/plans/plan-016-guard-high-followup.md) · [handoff](docs/handoff/plan-016-handoff.md) · [Change Digest](docs/handoff/2026-12-15-plan-016-guard-hardening-followup-digest.md) · [postmortem](docs/handoff/2026-12-15-plan-016-postmortem.md) · [PR #52](https://github.com/chakrits/ai-agent-framework/pull/52) merge ที่ `83f79f6` เมื่อ 2026-12-16 · CI 6/6 เขียว (Ran 498 tests) · อยู่ใน release PR [#54](https://github.com/chakrits/ai-agent-framework/pull/54) (0.9.0) ยังไม่ release
+
+- [x] guard คืนผล deny ให้ host ก่อน deadline ของ host สำหรับทุก input ที่รับ โดยไม่มี deny ที่กลายเป็น allow (C1): จำกัดขนาด input (A1), deadline supervisor 12 วินาที (A6), จัดการ path ยาวและมีบรรทัดใหม่ (A7, A9), จำกัด memory ของ redaction และตัด trace (A8), ไม่ล้มเมื่อ OS แก้ path ไม่ได้ (A10)
+- [x] ข้อ High S6-03 และ R1, R3, R5–R9 ปิดตามผลรีวิว; ไม่ได้ผลลัพธ์ที่ใช้งานได้จากกระบวนการตรวจ = deny เสมอ แม้เปิด `SDLC_GUARD_FAIL_OPEN=1` (การตัดสินใจ F4)
+- [x] ตรวจความ monotonic เทียบ baseline: P0 76 กรณีตรงกัน, `guard_diff_fuzz.py` seed 7/17/27 ไม่มี deny ที่กลายเป็น allow
+- [ ] **ข้อที่ Human รับไว้ตอน Gate 3** (ดู Change Digest §5): R-M1r, R-M2r, G-M1r, ข้อจำกัดของ trace lock และ timing, การอ่าน payload ที่อยู่นอก deadline
+- [ ] ยังไม่ได้วัด: การจบ process tree บน Windows (`taskkill`) และพฤติกรรม timeout จริงของ Codex กับ Antigravity (นับเป็น fail-open ไว้ก่อน)
+- [ ] High ที่ยังเปิดและไม่อยู่ในขอบเขต: S6-01, S6-01b, M6-1, S6-02 (พร้อม R5-M4) ยังไม่มีแผนติดตาม
+- [ ] เสนอแผนแยกสำหรับ R-M2r และ G-M1r (ยังไม่เริ่ม)
 
 ### Governance Continuity (PLAN-014) — 🟡 Implemented
 
@@ -145,6 +157,14 @@
 - [ ] packet ที่เหลือ (I1b ถึง I9) และ decision record DR-1 ถึง DR-6 ยังไม่ได้เสนอ
 - [ ] ข้อที่ยังเปิดของ I1: test gap (R2-3, R2-4, R3-1) และ redaction ของ URL password ใน trace (ดู Closeout)
 
+### Governance Evidence (PLAN-019) — 🟠 In progress
+
+> [แผน](docs/plans/plan-019-governance-evidence.md) · [PR 1A digest](docs/handoff/plan-019-pr1a-digest.md) · [PR 1B digest](docs/handoff/plan-019-pr1b-digest.md) · [PR #53](https://github.com/chakrits/ai-agent-framework/pull/53) (1A) และ [PR #55](https://github.com/chakrits/ai-agent-framework/pull/55) (1B) merge แล้ว
+
+- [x] PR 1A: document snapshots; PR 1B: route journal และ Gate History ในเครื่อง พร้อม CLI เดิม
+- [ ] PR 1C (SessionStart retention) และส่วน audit ของ E1 ตามแผน ยังไม่เสร็จ
+- [ ] ตัวแผนยังระบุ `status: draft_pending_gate_2` ทั้งที่ PR ถูก merge แล้ว ต้องให้เจ้าของแผนยืนยันสถานะ Gate 2 และปรับให้ตรงกัน
+
 ### Validator Alignment (PLAN-017) — ✅ Verified
 
 > [แผนและ closeout](docs/plans/plan-017-int-001-a1-alignment.md) · [ผลรีวิว](docs/plans/plan-017-review.md) · [PR #45](https://github.com/chakrits/ai-agent-framework/pull/45), [#47](https://github.com/chakrits/ai-agent-framework/pull/47)–[#50](https://github.com/chakrits/ai-agent-framework/pull/50) · release [`v0.8.1`](https://github.com/chakrits/ai-agent-framework/releases/tag/v0.8.1)
@@ -168,7 +188,7 @@
 - [x] ควบคุม level: `off|info|debug` ผ่าน env > `.sdlc/trace.json`; agent ขอ `debug --for <=120m` ได้, การปิด/ถาวร/unset เป็น human-only (TTY + guard) และบันทึก `TraceConfigChange`
 - [x] คู่มือ [agent-trace-manual.md](docs/guides/agent-trace-manual.md), [monitoring guide](docs/guides/agent-trace-monitoring.md) + ตัวอย่าง Alloy/Filebeat/OTel Collector/OpenSearch template (**ยังไม่ได้ทดสอบกับ stack จริง**), skill `agent-trace`
 - [ ] ให้ orchestrator `TelemetryTracker` ใช้ schema เดียวกัน + `runtime` field (หลัง P6)
-- [ ] ส่งออก OTel (optional) + บันทึก rule ID ของ guard (หลังทำ rule registry)
+- [ ] ส่งออก OTel (optional) + บันทึก rule ID ของ guard (หลังทำ rule registry; PLAN-018 I2a ซึ่งยังไม่ได้เสนอและพร้อมเริ่มหลัง PLAN-016 merge)
 
 ### P8: Multi-Platform Parity — ⬜
 - [ ] ตรวจ Antigravity ว่าอ่าน `.agents/` (rules / skills / workflows) ได้เองหรือไม่ → ลด mirror `.agent/`

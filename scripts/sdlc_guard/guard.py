@@ -360,24 +360,29 @@ def decide(
         # Bound the original text before any parsing, wrapper unwrapping included.
         reasons.append(commands.OVERSIZE_REASON)
     elif command and event.tool_name != "apply_patch":
-        family, inner = commands.detect_family(event.tool_name, command, windows_host=windows_host)
-        facts = commands.analyze(inner, family)
-        reasons.extend(
-            commands.dangerous_command_reasons(
-                facts, env, allow_force_with_lease=bool(policy.get("allow_force_with_lease", False))
+        # Every text a shell would read: the command, and the string of each wrapper in any segment (PLAN-020).
+        layers, unread = commands.analyze_layers(event.tool_name, command, windows_host=windows_host)
+        for facts in layers:
+            reasons.extend(
+                commands.dangerous_command_reasons(
+                    facts, env, allow_force_with_lease=bool(policy.get("allow_force_with_lease", False))
+                )
             )
-        )
-        # An incomplete or over-budget analysis is already a denial; checking its paths would only spend time.
-        submitted = len(extracted_paths) + len(facts.path_tokens)
-        if not facts.over_budget and submitted > MAX_PATH_CHECKS:
+        if unread:
+            reasons.append(commands.WRAPPER_DEPTH_REASON)
+        # An analysis that ran out of budget keeps no paths and is already a denial.
+        submitted = len(extracted_paths) + sum(len(f.path_tokens) for f in layers)
+        if submitted > MAX_PATH_CHECKS:
             reasons.append(_path_budget_reason("path checks", MAX_PATH_CHECKS))
-        elif not facts.over_budget:
-            for tok in sorted(facts.path_tokens):
-                check_path(tok, write=tok in facts.write_targets)
-        if role_rules.get("fail_closed_unresolved_cd") and facts.unresolved_writes:
+        else:
+            for facts in layers:
+                for tok in sorted(facts.path_tokens):
+                    check_path(tok, write=tok in facts.write_targets)
+        unresolved = sorted(set().union(*(f.unresolved_writes for f in layers)))
+        if role_rules.get("fail_closed_unresolved_cd") and unresolved:
             reasons.append(
                 f"{role} cannot write relative paths after a directory change the guard cannot resolve: "
-                + ", ".join(sorted(facts.unresolved_writes))
+                + ", ".join(unresolved)
                 + " (run from the repository root, or write to a path that does not depend on a changed directory)"
             )
 

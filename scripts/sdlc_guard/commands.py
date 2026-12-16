@@ -380,34 +380,87 @@ def tokenize(segment: str, family: str) -> list[str]:
     return _windows_tokens(segment, family)
 
 
+def _unwrap_once(tokens: list[str]) -> tuple[str, str] | None:
+    """If the words start a wrapper that hands a string to another shell, return (family, that string)."""
+    if not tokens:
+        return None
+    head = _base(tokens[0])
+    rest = tokens[1:]
+    if head in {"powershell", "pwsh"}:
+        new = _unwrap_powershell(rest)
+        return None if new is None else ("powershell", new)
+    if head == "cmd":
+        idx = next((i for i, t in enumerate(rest) if t.casefold() in {"/c", "/k"}), None)
+        return None if idx is None else ("cmd", " ".join(rest[idx + 1 :]))
+    if head in {"bash", "sh", "zsh", "dash"}:
+        idx = next((i for i, t in enumerate(rest) if _is_short_flag(t, "c")), None)
+        if idx is None or idx + 1 >= len(rest):
+            return None
+        return "posix", rest[idx + 1]
+    return None
+
+
 def detect_family(tool_name: str, command: str, *, windows_host: bool) -> tuple[str, str]:
-    """Return (family, inner_command), unwrapping powershell -Command / cmd /c / bash -c wrappers."""
+    """Return (family, inner_command), unwrapping powershell -Command / cmd /c / bash -c wrappers.
+
+    Only a wrapper that starts the whole command is unwrapped, and words after the wrapper's string are dropped. The
+    guard therefore also analyses ``analyze_layers``; this function stays as it is for its other callers.
+    """
     family = "powershell" if tool_name.casefold() in {"powershell", "pwsh"} else "posix"
     inner = command
-    for _ in range(3):
+    for _ in range(MAX_WRAPPER_DEPTH):
         tokens = tokenize(inner, family if family != "posix" or not windows_host else "posix")
-        if not tokens:
+        step = _unwrap_once(tokens)
+        if step is None:
             break
-        head = _base(tokens[0])
-        rest = tokens[1:]
-        if head in {"powershell", "pwsh"}:
-            new = _unwrap_powershell(rest)
-            if new is None:
-                break
-            family, inner = "powershell", new
-        elif head == "cmd":
-            idx = next((i for i, t in enumerate(rest) if t.casefold() in {"/c", "/k"}), None)
-            if idx is None:
-                break
-            family, inner = "cmd", " ".join(rest[idx + 1 :])
-        elif head in {"bash", "sh", "zsh", "dash"}:
-            idx = next((i for i, t in enumerate(rest) if _is_short_flag(t, "c")), None)
-            if idx is None or idx + 1 >= len(rest):
-                break
-            family, inner = "posix", rest[idx + 1]
-        else:
-            break
+        family, inner = step
     return family, inner
+
+
+# A wrapper is a command that hands a string to another shell. The guard reads the command as written and the string of
+# every wrapper in any segment, to this depth and number of texts; a deeper wrapper is a denial, not unread text.
+MAX_WRAPPER_DEPTH = 3
+MAX_LAYERS = 16
+WRAPPER_DEPTH_REASON = (
+    f"Command nests shell wrappers deeper than the guard inspects ({MAX_WRAPPER_DEPTH} levels, {MAX_LAYERS} texts); "
+    "split it into smaller commands."
+)
+
+
+def analyze_layers(tool_name: str, command: str, *, windows_host: bool) -> tuple[list[CommandFacts], bool]:
+    """Analyse every text a shell would read for ``command``; return the facts of each and whether any was left unread.
+
+    The texts are: what ``detect_family`` returns (always, so nothing analysed before is dropped), the command as written,
+    and the string of every wrapper found in any segment of a text already read. Reading stops at ``MAX_WRAPPER_DEPTH``
+    levels and ``MAX_LAYERS`` texts; a wrapper beyond that sets the second value, which the guard turns into a denial.
+    """
+    root_family = "powershell" if tool_name.casefold() in {"powershell", "pwsh"} else "posix"
+    done: dict[tuple[str, str], CommandFacts] = {}
+    legacy = detect_family(tool_name, command, windows_host=windows_host)
+    done[legacy] = analyze(legacy[1], legacy[0])
+    unread = False
+    queue: list[tuple[str, str, int]] = [(root_family, command, 0)]
+    scanned: set[tuple[str, str]] = set()
+    while queue:
+        family, text, depth = queue.pop(0)
+        key = (family, text)
+        if key in scanned:
+            continue
+        scanned.add(key)
+        if key not in done:
+            if len(done) >= MAX_LAYERS:
+                unread = True
+                break
+            done[key] = analyze(text, family)
+        for segment in done[key].segments:
+            step = _unwrap_once(segment)
+            if step is None:
+                continue
+            if depth >= MAX_WRAPPER_DEPTH:
+                unread = True
+            else:
+                queue.append((step[0], step[1], depth + 1))
+    return list(done.values()), unread
 
 
 def _unwrap_powershell(args: list[str]) -> str | None:

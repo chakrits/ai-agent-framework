@@ -2,7 +2,7 @@
 
 > **Architecture:** Enterprise-agnostic Canonical Core (`.agents/` + `docs/`) + Thin Multi-Harness Adapters (`.claude/`, `.codex/`, `.agent/`) + Deterministic Cross-Platform Guardrails (`scripts/sdlc_guard/`) + Optional Python Orchestrator
 > **Analysis & Rationale:** [Framework Review & Roadmap v2](docs/plans/framework-review-roadmap-v2.md) · [Claude AI-Native SDLC Playbook Analysis](docs/knowledge/benchmarks/claude-ai-native-sdlc-playbook-analysis.md) · [Cross-Platform Plan](docs/plans/cross-platform-harness-plan.md)
-> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-16 (PLAN-016 merged, PLAN-019 PR 1A/1B merged)
+> **Last re-baseline:** 2026-11-21 · **Last update:** 2026-12-16 (PLAN-016 merged, PLAN-019 PR 1A/1B merged, PLAN-020 A1 committed)
 
 ## สถานะที่ใช้
 
@@ -129,7 +129,7 @@
 - [x] ตรวจความ monotonic เทียบ baseline: P0 76 กรณีตรงกัน, `guard_diff_fuzz.py` seed 7/17/27 ไม่มี deny ที่กลายเป็น allow
 - [ ] **ข้อที่ Human รับไว้ตอน Gate 3** (ดู Change Digest §5): R-M1r, R-M2r, G-M1r, ข้อจำกัดของ trace lock และ timing, การอ่าน payload ที่อยู่นอก deadline
 - [ ] ยังไม่ได้วัด: การจบ process tree บน Windows (`taskkill`) และพฤติกรรม timeout จริงของ Codex กับ Antigravity (นับเป็น fail-open ไว้ก่อน)
-- [ ] High ที่ยังเปิดและไม่อยู่ในขอบเขต: S6-01, S6-01b, M6-1, S6-02 (พร้อม R5-M4) ยังไม่มีแผนติดตาม
+- [ ] High ที่ยังเปิดและไม่อยู่ในขอบเขต: S6-01, S6-01b, M6-1 ยังไม่มีแผนติดตาม (S6-02 และ R5-M4 ดู PLAN-020)
 - [ ] เสนอแผนแยกสำหรับ R-M2r และ G-M1r (ยังไม่เริ่ม)
 
 ### Governance Continuity (PLAN-014) — 🟡 Implemented
@@ -156,6 +156,14 @@
 - [x] [I0](docs/plans/plan-018-i0-plan-quality.md) เพิ่มเทมเพลตและตรวจโครงสร้าง W1–W4 สำหรับแผน Framework ที่เข้าเกณฑ์ ผู้ตรวจอิสระยังต้องตรวจผล mutation และหลักฐาน Gate 2 ([#41](https://github.com/chakrits/ai-agent-framework/pull/41), [#42](https://github.com/chakrits/ai-agent-framework/pull/42))
 - [ ] packet ที่เหลือ (I1b ถึง I9) และ decision record DR-1 ถึง DR-6 ยังไม่ได้เสนอ
 - [ ] ข้อที่ยังเปิดของ I1: test gap (R2-3, R2-4, R3-1) และ redaction ของ URL password ใน trace (ดู Closeout)
+
+### Wrapper Inspection (PLAN-020) — 🟡 Implemented (รอ CI และ Gate 3)
+
+> [แผน](docs/plans/plan-020-wrapper-inspection.md) · [Change Digest](docs/handoff/plan-020-digest.md) · Gate 2 อนุมัติ 2026-12-16 · A1 commit `de58a70` บน PR [#58](https://github.com/chakrits/ai-agent-framework/pull/58)
+
+- [x] guard อ่านทุกข้อความที่ wrapper ส่งให้ shell (ส่วนที่ตามหลัง wrapper หน้าสุด และ wrapper ที่ไม่ได้อยู่หน้าสุด) ลึก 3 ชั้นและไม่เกิน 16 ข้อความ โดยไม่มี deny ที่กลายเป็น allow (S6-02, R5-M4); ชุดทดสอบ 546 ผ่านในเครื่อง รีวิวอิสระรอบ 1 แล้ว
+- [ ] CI บน 3 OS × Python 3.10/3.12 ยังไม่ได้รัน; Windows และ shell จริงยังไม่ได้วัด
+- [ ] **Residual ที่ Human รับไว้** (ดู amendment ในแผน): รูปแบบ argument และชื่อ shell ของ wrapper ที่ยังไม่รู้จัก (F1, F3), คำสั่งใต้ keyword ของ shell (F2, มีมาก่อนและควรมีแผนแยก), คำสั่งนำหน้าที่มี option (F4), false denial ของคำสั่งทั่วไปบางรูปแบบ (m1)
 
 ### Governance Evidence (PLAN-019) — 🟠 In progress
 

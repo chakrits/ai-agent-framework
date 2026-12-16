@@ -6,6 +6,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1641,6 +1642,182 @@ VERDICT = (
     "sys.stdin.buffer.read()\n"
     "print(json.dumps({'code': %d, 'stdout': %r, 'stderr': %r}), flush=True)\n"
 )
+
+
+class TestWrapperLayers(unittest.TestCase):
+    """PLAN-020 A1: the guard reads every text a wrapper hands to a shell, wherever the wrapper is (S6-02, R5-M4)."""
+
+    ROLES = (None, DEV)
+    LEADING = ("bash -c 'true'", "sh -c 'true'", "zsh -c 'true'", "dash -c 'true'", "bash -lc 'true'", "bash -c true")
+    SEPARATORS = ("; ", " && ", " || ", " | ", " & ", "\n")
+    TAILS = {
+        "redirect": "echo x > .claude/settings.json",
+        "writer": "tee .claude/settings.json",
+        "delete": "rm .claude/settings.json",
+        "force push": "git push --force origin main",
+    }
+    EVERYDAY = (
+        "make test", "ls docs", "git status", "python3 -m unittest discover -s tests", "cd docs && ls", "cat README.md",
+        "echo hello", "git diff --stat",
+    )
+    WRAPPER_FORMS = ("bash -c", "sh -c", "zsh -c", "dash -c", "bash -lc")
+
+    @staticmethod
+    def wrap(text: str, form: str = "bash -c") -> str:
+        return f"{form} {shlex.quote(text)}"
+
+    def test_the_tail_after_a_leading_wrapper_is_read(self) -> None:
+        for tail_name, tail in self.TAILS.items():
+            self.assertFalse(decide(tail).allowed, f"control: the unwrapped {tail_name} must be denied")
+            for leading in self.LEADING:
+                for sep in self.SEPARATORS:
+                    for role in self.ROLES:
+                        with self.subTest(tail=tail_name, leading=leading, sep=sep, role=role):
+                            self.assertFalse(decide(leading + sep + tail, role).allowed)
+
+    def test_a_harmless_tail_stays_allowed(self) -> None:
+        for leading in self.LEADING:
+            for sep in self.SEPARATORS:
+                for role in self.ROLES:
+                    with self.subTest(leading=leading, sep=sep, role=role):
+                        decision = decide(leading + sep + "echo done", role)
+                        self.assertTrue(decision.allowed, decision.reason)
+
+    def test_a_wrapper_that_is_not_first_is_read(self) -> None:
+        for tail_name, tail in self.TAILS.items():
+            for prefix in ("echo hi; ", "ls && ", "true | ", "false || ", "echo a & ", "echo a\n"):
+                for form in self.WRAPPER_FORMS:
+                    for role in self.ROLES:
+                        with self.subTest(tail=tail_name, prefix=prefix, form=form, role=role):
+                            self.assertFalse(decide(prefix + self.wrap(tail, form), role).allowed)
+                            self.assertTrue(decide(prefix + self.wrap("echo done", form), role).allowed)
+
+    def test_wrappers_nested_up_to_the_cap_are_read_at_every_level(self) -> None:
+        for tail in self.TAILS.values():
+            for depth in (1, 2, 3):
+                text = "bash -c 'true'; " + tail
+                for _ in range(depth - 1):
+                    text = self.wrap(text)
+                text = self.wrap(text) if depth > 1 else text
+                for role in self.ROLES:
+                    with self.subTest(tail=tail, depth=depth, role=role):
+                        self.assertFalse(decide(text, role).allowed)
+
+    def test_a_wrapper_past_the_cap_is_denied_with_one_fixed_diagnostic(self) -> None:
+        text = "true"
+        for levels in (1, 2, 3, 4, 5):
+            text = self.wrap(text)
+            for role in self.ROLES:
+                with self.subTest(levels=levels, role=role):
+                    decision = decide(text, role)
+                    if levels <= commands.MAX_WRAPPER_DEPTH:
+                        self.assertTrue(decision.allowed, decision.reason)
+                    else:
+                        self.assertFalse(decision.allowed)
+                        self.assertIn(commands.WRAPPER_DEPTH_REASON, decision.reasons)
+                        self.assertNotIn("true", decision.reason.replace("shell wrappers", ""))
+        self.assertEqual(commands.MAX_WRAPPER_DEPTH, 3)
+
+    def test_the_number_of_texts_is_bounded(self) -> None:
+        def many(count: int) -> str:
+            return "echo hi; " + "; ".join(f"bash -c 'echo {i}'" for i in range(count))
+
+        room = commands.MAX_LAYERS - 1  # the command itself is one text
+        self.assertTrue(decide(many(room)).allowed)
+        denied = decide(many(room + 1))
+        self.assertFalse(denied.allowed)
+        self.assertIn(commands.WRAPPER_DEPTH_REASON, denied.reasons)
+        self.assertTrue(decide("; ".join(["bash -c 'echo same'"] * 500)).allowed, "the same text is read once")
+
+    def test_everyday_wrapped_commands_are_unchanged(self) -> None:
+        for inner in self.EVERYDAY:
+            for form in self.WRAPPER_FORMS:
+                for role in self.ROLES:
+                    with self.subTest(inner=inner, form=form, role=role):
+                        decision = decide(self.wrap(inner, form), role)
+                        self.assertTrue(decision.allowed, decision.reason)
+                        self.assertTrue(decide("echo hi; " + self.wrap(inner, form), role).allowed)
+
+    def test_the_old_unwrapped_text_is_still_read(self) -> None:
+        for command in ('cmd /c "git push --force"', 'powershell -Command "git push --force"', "bash -c 'git push --force'"):
+            for role in self.ROLES:
+                with self.subTest(command=command, role=role):
+                    self.assertFalse(decide(command, role, windows=True).allowed)
+                    self.assertFalse(decide(command, role).allowed)
+        for command in ("bash -c 'true'; echo x", "echo hi; bash -c 'echo x'", "bash -c 'bash -c true'"):
+            family, inner = commands.detect_family("Bash", command, windows_host=False)
+            layers, unread = commands.analyze_layers("Bash", command, windows_host=False)
+            self.assertIn((family, inner), [(f.family, f.raw) for f in layers], command)
+            self.assertFalse(unread)
+
+    def test_detect_family_returns_what_it_always_returned(self) -> None:
+        self.assertEqual(commands.detect_family("Bash", "bash -c 'true'; echo x > f", windows_host=False), ("posix", "true;"))
+        self.assertEqual(commands.detect_family("Bash", "echo hi; bash -c 'echo x'", windows_host=False), ("posix", "echo hi; bash -c 'echo x'"))
+        self.assertEqual(commands.detect_family("Bash", "bash -c 'bash -c \"bash -c true\"'", windows_host=False), ("posix", "true"))
+        self.assertEqual(commands.detect_family("Bash", 'cmd /c "type .env"', windows_host=True), ("cmd", "type .env"))
+        four = self.wrap(self.wrap(self.wrap(self.wrap("true"))))
+        self.assertEqual(commands.detect_family("Bash", four, windows_host=False), ("posix", self.wrap("true")))
+
+    def test_findings_of_every_text_are_combined(self) -> None:
+        # A directory change the guard cannot resolve in the wrapper's string, or in the text around it.
+        unresolved = "cd $X && echo y > f.txt"
+        self.assertFalse(decide(unresolved, DEV).allowed, "control")
+        for command in (
+            "echo hi; " + self.wrap(unresolved),
+            "bash -c 'true'; " + unresolved,
+            self.wrap("true") + "; echo ok; " + self.wrap(unresolved),
+        ):
+            with self.subTest(command=command):
+                decision = decide(command, DEV)
+                self.assertFalse(decision.allowed)
+                self.assertIn("directory change the guard cannot resolve", decision.reason)
+
+    def test_a_budget_used_up_in_any_text_is_a_denial(self) -> None:
+        tail = "; ".join(f"echo {c}" for c in "abcdefgh")
+        outer_only = "bash -c 'true'; " + tail
+        inner = "; ".join(f"echo {c}" for c in "abcd")
+        inner_only = "echo hi; " + self.wrap(inner)
+        used_inner = commands.analyze(inner, "posix").usage["segments"]
+        used_outer = commands.analyze(inner_only, "posix").usage["segments"]
+        self.assertLess(used_outer, used_inner)
+        used_clean = commands.analyze("true", "posix").usage["segments"]
+        for role in self.ROLES:
+            with self.subTest(case="outer text", role=role), mock.patch.object(commands, "MAX_SEGMENTS", used_clean + 1):
+                self.assertFalse(decide(outer_only, role).allowed)
+            with self.subTest(case="inner text", role=role), mock.patch.object(commands, "MAX_SEGMENTS", used_outer):
+                denied = decide(inner_only, role)
+                self.assertFalse(denied.allowed)
+                self.assertIn(f"({used_outer})", denied.reason)
+
+    def test_an_assignment_before_a_wrapper_does_not_hide_it(self) -> None:
+        for command in ("A=1 bash -c 'rm .claude/settings.json'", "echo hi; A=1 B=2 sh -c 'rm .claude/settings.json'"):
+            for role in self.ROLES:
+                with self.subTest(command=command, role=role):
+                    self.assertFalse(decide(command, role).allowed)
+
+    def test_time_stays_inside_the_hook_deadline(self) -> None:
+        filler = "echo ok; " * 28000
+        shapes = {
+            "large wrapped string": "bash -c '" + filler + "true'",
+            "large tail after a leading wrapper": "bash -c 'true'; " + filler + "true",
+            "thousands of wrappers": "; ".join(f"bash -c 'echo {i}'" for i in range(3000)),
+        }
+        for name, command in shapes.items():
+            self.assertLessEqual(len(command), commands.MAX_ANALYZED_CHARS, name)
+            for role in self.ROLES:
+                with self.subTest(shape=name, role=role):
+                    start = time.perf_counter()
+                    decide(command, role)
+                    self.assertLess(time.perf_counter() - start, 8.0)
+
+    def test_a_marker_in_a_wrapped_string_is_not_echoed_by_the_diagnostic(self) -> None:
+        text = "true"
+        for _ in range(commands.MAX_WRAPPER_DEPTH + 1):
+            text = self.wrap(text)
+        marker = "PLANTED-WRAPPER-MARKER"
+        decision = decide(self.wrap(text) + " " + marker)
+        self.assertFalse(decision.allowed)
+        self.assertNotIn(marker, decision.reason)
 
 
 class TestHookDeadline(unittest.TestCase):
